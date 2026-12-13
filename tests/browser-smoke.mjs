@@ -124,7 +124,7 @@ try {
   const page = await context.newPage()
   watchPage(page)
   await page.goto(homeUrl, { waitUntil: 'networkidle' })
-  await page.locator('.site-header').waitFor({ state: 'visible' })
+  await page.locator('.navbar').waitFor({ state: 'visible' })
 
   const contactStrip = page.locator('.contact-strip')
   await contactStrip.waitFor({ state: 'visible' })
@@ -261,7 +261,7 @@ try {
   const androidPage = await androidContext.newPage()
   watchPage(androidPage)
   await androidPage.goto(homeUrl, { waitUntil: 'networkidle' })
-  await androidPage.locator('.site-header').waitFor({ state: 'visible' })
+  await androidPage.locator('.navbar').waitFor({ state: 'visible' })
   const androidTopMetrics = await androidPage.evaluate(() => ({
     width: window.innerWidth,
     document: document.documentElement.scrollWidth,
