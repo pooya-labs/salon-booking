@@ -66,7 +66,7 @@ After the Cloudflare Worker and Pages workflow have completed:
 
 1. Open the existing owner workspace at `https://pooya-labs.github.io/salon-booking/?admin=1`.
 2. Enter the one-time `ADMIN_BOOTSTRAP_TOKEN`.
-3. Create the manager username and a strong password.
+3. Create the manager username and an exactly 8-digit numeric password.
 4. Save the salon timezone.
 5. Add services, prices, durations and opening hours.
 6. Open notification settings, set the Firebase project ID, register the web/PWA device and send a test notification.
