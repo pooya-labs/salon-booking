@@ -1306,8 +1306,8 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
   if (!validAdminUsername(username)) {
     return errorResponse('invalid_username', 'نام کاربری باید ۳ تا ۳۲ نویسه و بدون فاصله باشد.', 400)
   }
-  if (password.length < 12 || password.length > 128) {
-    return errorResponse('weak_password', 'گذرواژه باید حداقل ۱۲ و حداکثر ۱۲۸ نویسه داشته باشد.', 400)
+  if (!/^\d{8}$/.test(password)) {
+    return errorResponse('weak_password', 'گذرواژه مدیر باید دقیقاً ۸ رقم باشد.', 400)
   }
 
   const passwordHash = await createPasswordHash(password)
