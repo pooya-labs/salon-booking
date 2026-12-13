@@ -35,6 +35,8 @@ test('Worker implements the public booking endpoints', () => {
     '/api/public/bookings/lookup', '/api/public/bookings/cancel',
   ]) assert.ok(worker.includes(route), 'missing public API route ' + route)
   assert.ok(worker.includes('manageToken: managementToken'))
+  assert.ok(worker.includes('input.firstName'))
+  assert.ok(worker.includes('input.lastName'))
   assert.ok(worker.includes('reference: booking.reference'))
   assert.match(worker, /ok: true,\\s+reference,\\s+manageToken: managementToken/)
   assert.ok(read('src/App.tsx').includes("'Idempotency-Key': attemptKey"))
