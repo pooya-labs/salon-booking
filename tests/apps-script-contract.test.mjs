@@ -34,6 +34,9 @@ test('Worker implements the public booking endpoints', () => {
     '/api/public/availability', '/api/public/bookings',
     '/api/public/bookings/lookup', '/api/public/bookings/cancel',
   ]) assert.ok(worker.includes(route), 'missing public API route ' + route)
+  assert.ok(worker.includes('manageToken: managementToken'))
+  assert.ok(worker.includes('reference: booking.reference'))
+  assert.ok(worker.includes('reference,\\n    manageToken: managementToken'))
 })
 
 test('Worker implements all native manager and dashboard endpoints', () => {
