@@ -1,42 +1,63 @@
 # Project state
 
-## At a glance
+## Current production architecture — 13 December 2026
 
-- **Product:** Shayan Barber Booking
-- **Repository:** [pooya-labs/salon-booking](https://github.com/pooya-labs/salon-booking)
-- **Migration PR:** [#9 — Cloudflare native runtime](https://github.com/pooya-labs/salon-booking/pull/9)
-- **Public website:** https://pooya-labs.github.io/salon-booking/
+- **Repository:** `pooya-labs/salon-booking`
+- **Website:** https://pooya-labs.github.io/salon-booking/
 - **Owner workspace:** https://pooya-labs.github.io/salon-booking/?admin=1
-- **Target API:** https://salon-booking.pooyagame141.workers.dev
-- **Project creator:** Pooya Goodarzi
+- **API Worker:** `salon-booking` at https://salon-booking.pooyagame141.workers.dev
+- **Database:** Cloudflare D1 `salon-booking`, database ID `646e31ad-82c9-45bf-8afc-ed6e6b81e025`
+- **Push delivery:** Firebase Cloud Messaging HTTP v1
+- **Native manager:** Shayan Barber Studio Android app, direct Worker API client
 
-## Migration status — 13 December 2026
+PR #9 was merged into `main` on 13 December 2026. The Pages frontend, Worker API and D1 database are the active production path. The old Apps Script iframe relay and Google Sheets backend are historical and are not called by the current web or Android clients.
 
-The Cloudflare-native implementation is staged on branch `cloudflare-native-runtime` in PR #9. It has not yet been merged or promoted to the live website. The existing Pages URL and `main` branch have not been switched.
+## Current backend responsibilities
 
-The target runtime uses GitHub Pages for the existing public URL, Cloudflare Workers for API/business logic, Cloudflare D1 for data, and the existing Firebase project for manager push notifications. The browser and Android app are being moved away from the Apps Script iframe/POST relay to direct Worker API requests.
+- Public booking, availability, lookup and cancellation.
+- Owner challenge/proof authentication, opaque hashed sessions and owner-only management APIs.
+- Services, working hours, exceptions, time blocks and bookings in D1.
+- Hashed customer booking-management credentials and idempotent booking submissions.
+- HMAC-keyed rate-limit buckets for public and owner API scopes.
+- Firebase Cloud Messaging HTTP v1 delivery from the Worker.
+- D1 audit log for owner-side changes.
 
-The current D1 database is intentionally a clean start. No historical Google Sheets or older D1 business records are imported. It has the runtime migration for time blocks, push subscriptions and notification settings, and default scheduling values with timezone `unset`. The first owner setup must create the manager account, configure timezone, add services and opening hours.
+The public Pages URL is intentionally unchanged. The Cloudflare Worker has a D1 binding and an Assets binding; the Android client uses the same Worker API.
 
-## Completed in the migration branch
+## Seven-day retention change in progress
 
-- Web API client points to the existing Cloudflare Worker while preserving the GitHub Pages URL.
-- Native Android API client points directly to the Worker; application ID and Firebase registration remain unchanged.
-- Worker supports opaque browser/Android session identifiers and restricted CORS for the existing Pages origin.
-- Manager API additions cover daily schedule, manual appointments, deleting appointments, time blocks, push subscriptions and notification settings.
-- Booking availability accounts for manually blocked periods.
-- FCM HTTP v1 sender is implemented using the `FCM_SERVICE_ACCOUNT_JSON` Worker secret.
-- D1 migration `0011_cloudflare_runtime.sql` creates the notification and time-block tables.
+Branch: `security-seven-day-retention`.
 
-## Remaining release requirements
+- Booking/customer records are scheduled for deletion from the live D1 database seven days after appointment end. Future bookings are not deleted.
+- A cancelled future booking expires seven days after cancellation.
+- Past time blocks, audit history, expired sessions, consumed/expired login challenges and expired rate-limit buckets are purged.
+- Owner sessions are limited to seven days.
+- Service catalog, opening hours, schedule exceptions, salon settings, admin accounts and active push subscriptions are operational configuration and are retained.
+- Cleanup runs hourly via a Cloudflare Cron Trigger (UTC).
+- Existing customer data is not read or deleted manually during implementation; a read-only aggregate preview of eligible rows is required before production rollout.
 
-1. Complete Linux/Windows CI and Android source-contract/Gradle checks.
-2. Add GitHub Actions secret `CLOUDFLARE_API_TOKEN` with Workers Scripts Write and D1 Edit permissions.
-3. Add Cloudflare Worker secrets `ADMIN_BOOTSTRAP_TOKEN` and `FCM_SERVICE_ACCOUNT_JSON`.
-4. Deploy the Worker before publishing the new Pages frontend.
-5. Create the first manager, configure the salon and verify web/PWA plus Android push delivery.
-6. Check the Android signing certificate before replacing an installed v1.2.0 APK. A signature mismatch requires uninstall/reinstall unless a matching persistent signing key is supplied.
+**Important Cloudflare limitation:** D1 Free Time Travel is always on and supports point-in-time restore for the last seven days. Deleting a record from active D1 does not immediately remove its prior versions from provider-managed recovery history. Do not describe this as irreversible erasure at the exact seven-day mark.
 
-## Current live service
+## Security work
 
-Until PR #9 is merged and the deployment workflow succeeds, the public site remains on the previous production setup. Do not treat the Cloudflare migration branch as live until the Worker deployment, Pages deployment and notification smoke test have passed.
+Existing protections include owner challenge/proof authentication (PBKDF2 proof derivation on the client; the Worker verifies a SCRAM-style HMAC proof), one-time challenge nonces, hashed/opaque session identifiers, owner-session expiry, same-origin checks, restricted CORS for the GitHub Pages origin, HMAC-keyed rate limits, customer booking token hashes, idempotency, D1 constraints/triggers and HTTP security headers.
+
+The new retention branch reduces owner-session lifetime to seven days and adds scheduled cleanup for old operational data. It does not constitute an independent penetration test. The customer-facing booking API must remain publicly reachable for anonymous bookings; owner APIs remain authenticated.
+
+## Release and verification gates
+
+1. Run Linux and Windows repository CI, including lint, unit, migration, typecheck/build, browser and owner-dashboard browser tests.
+2. Run an additional Worker retention test against a local test database and verify the hourly Cron configuration.
+3. Review D1 schema/index/query behavior and Cloudflare Free quotas; no paid services or automatic billing upgrades.
+4. Preview counts of records eligible for deletion using aggregate-only queries before deploying the retention Cron to production.
+5. Deploy the Worker and additive D1 migration, verify Cron registration and run a no-PII post-deploy health check.
+6. Confirm current website booking, customer lookup/cancel, owner login, manager API and push delivery remain unchanged.
+7. Keep a rollback plan for Worker code. Worker rollback does not roll back D1 data deleted by a prior Cron run.
+
+## Operational references
+
+- [Deployment](./DEPLOYMENT.md)
+- [Privacy and data operations](./PRIVACY-OPERATIONS.md)
+- [Security and privacy notes](./SECURITY-THREAT-MODEL.md)
+- [Admin guide](./ADMIN.md)
+- [API reference](./API.md)
