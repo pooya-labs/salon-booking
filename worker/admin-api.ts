@@ -903,16 +903,16 @@ const updateBookingStatus = async (
 }
 
 
-const validClock = (value: string): boolean => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(value)
+const validClock = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 
 const normalizeAdminPhone = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
   const digits = value
     .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
     .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
-    .replace(/[\\s()-]/g, '')
+    .replace(/[\s()-]/g, '')
   const normalized = digits.startsWith('+98') ? '0' + digits.slice(3) : digits
-  return /^09\\d{9}$/.test(normalized) ? normalized : null
+  return /^09\d{9}$/.test(normalized) ? normalized : null
 }
 
 const readDayIntervals = async (env: AdminEnv, date: string): Promise<ClockInterval[]> => {
@@ -1010,10 +1010,16 @@ const createTimeBlock = async (request: Request, env: AdminEnv, user: AdminSessi
 
   const settings = await readSettings(env)
   if (settings.timezone === 'unset') return errorResponse('schedule_not_configured', 'ابتدا منطقه زمانی استودیو را تنظیم کنید.', 409)
-  const startsAt = localDateTimeToUtc(input.date, input.time, settings.timezone)
+  const date = input.date
+  const time = input.time
+  const durationMinutes = Number(input.durationMinutes)
+  const startsAt = localDateTimeToUtc(date, time, settings.timezone)
   if (!startsAt) return errorResponse('invalid_datetime', 'ساعت انتخاب‌شده معتبر نیست.', 400)
-  const endsAt = new Date(startsAt.getTime() + Number(input.durationMinutes) * 60000)
-  const intervals = await readDayIntervals(env, input.date)
+  const endsAt = new Date(startsAt.getTime() + durationMinutes * 60000)
+  if (getLocalDateKey(endsAt, settings.timezone) !== date) {
+    return errorResponse('outside_working_hours', 'مسدودی نمی‌تواند از پایان روز عبور کند.', 409)
+  }
+  const intervals = await readDayIntervals(env, date)
   const endClock = (() => {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: settings.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -1021,7 +1027,7 @@ const createTimeBlock = async (request: Request, env: AdminEnv, user: AdminSessi
     const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
     return `${values.hour}:${values.minute}`
   })()
-  if (!intervals.some((interval) => input.time! >= interval.start && endClock <= interval.end)) {
+  if (!intervals.some((interval) => time >= interval.start && endClock <= interval.end)) {
     return errorResponse('outside_working_hours', 'مسدودی باید کاملاً داخل ساعت کاری سالن باشد.', 409)
   }
 
@@ -1039,8 +1045,8 @@ const createTimeBlock = async (request: Request, env: AdminEnv, user: AdminSessi
   await env.DB.batch([
     env.DB.prepare(
       'INSERT INTO time_blocks (id, local_date, starts_at, ends_at, duration_minutes, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-    ).bind(id, input.date, startsAt.toISOString(), endsAt.toISOString(), Number(input.durationMinutes), user.id),
-    writeAudit(env, user, 'time_block.created', 'time_block', id, { date: input.date, time: input.time }),
+    ).bind(id, date, startsAt.toISOString(), endsAt.toISOString(), durationMinutes, user.id),
+    writeAudit(env, user, 'time_block.created', 'time_block', id, { date, time }),
   ])
   return json({ ok: true, id }, 201)
 }
@@ -1057,7 +1063,7 @@ const createManualBooking = async (request: Request, env: AdminEnv, user: AdminS
   const input = await readBody(request)
   const firstName = typeof input?.firstName === 'string' ? input.firstName.trim() : ''
   const lastName = typeof input?.lastName === 'string' ? input.lastName.trim() : ''
-  const name = `${firstName} ${lastName}`.trim().replace(/\\s+/g, ' ')
+  const name = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ')
   const phone = normalizeAdminPhone(input?.phone)
   const serviceId = typeof input?.serviceId === 'string' ? input.serviceId.trim() : ''
   const date = typeof input?.date === 'string' ? input.date.trim() : ''
@@ -1079,6 +1085,9 @@ const createManualBooking = async (request: Request, env: AdminEnv, user: AdminS
   if (!startsAt) return errorResponse('invalid_datetime', 'زمان انتخاب‌شده معتبر نیست.', 400)
   const duration = service.duration_minutes
   const endsAt = new Date(startsAt.getTime() + (duration + settings.bufferMinutes) * 60000)
+  if (getLocalDateKey(endsAt, settings.timezone) !== date) {
+    return errorResponse('outside_working_hours', 'نوبت نمی‌تواند از پایان روز عبور کند.', 409)
+  }
   const endClock = (() => {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: settings.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -1172,7 +1181,7 @@ const saveNotificationSettings = async (request: Request, env: AdminEnv, user: A
 const base64Url = (value: Uint8Array): string => {
   let binary = ''
   value.forEach((byte) => { binary += String.fromCharCode(byte) })
-  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_')
+  return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')
 }
 
 const encodeBase64UrlText = (value: string): string =>
@@ -1190,7 +1199,7 @@ const fetchFcmAccessToken = async (serviceAccountJson: string): Promise<{ token:
       iat: now,
       exp: now + 3600,
     }))
-  const pem = account.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, '')
+  const pem = account.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '')
   const binary = atob(pem)
   const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
   const key = await crypto.subtle.importKey(
