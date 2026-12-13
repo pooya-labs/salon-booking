@@ -30,7 +30,7 @@ const getSessionId = (): string => {
 if (apiBaseUrl && typeof window !== 'undefined') {
   const nativeFetch = window.fetch.bind(window)
 
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const sourceUrl = input instanceof Request
       ? input.url
       : new URL(String(input), window.location.href).toString()
@@ -48,10 +48,13 @@ if (apiBaseUrl && typeof window !== 'undefined') {
     headers.set('x-salon-session-id', getSessionId())
     headers.set('accept', headers.get('accept') || 'application/json')
 
+    const body = ['GET', 'HEAD'].includes(source.method)
+      ? undefined
+      : await source.clone().arrayBuffer()
     const forwarded = new Request(target, {
       method: source.method,
       headers,
-      body: ['GET', 'HEAD'].includes(source.method) ? undefined : source.body,
+      body,
       signal: source.signal,
       redirect: 'follow',
       credentials: 'omit',
