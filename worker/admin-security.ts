@@ -14,59 +14,92 @@ const fromHex = (value: string): Uint8Array | null => {
 }
 
 export interface ParsedPasswordHash {
+  format: 'legacy' | 'scram'
   iterations: number
   saltHex: string
-  derivedKey: Uint8Array
+  verifier: Uint8Array
 }
 
 /**
- * Parse the existing PBKDF2-SHA256 storage format without deriving a password
- * inside Workers. Cloudflare caps PBKDF2 at 100,000 rounds in its runtime,
- * while owner passwords intentionally use 600,000 rounds on trusted clients.
+ * Read both the original PBKDF2 verifier and the upgraded SCRAM-style verifier.
+ * The legacy form is upgraded on first challenge; no PBKDF2 derivation occurs
+ * inside Cloudflare Workers.
  */
 export const parsePasswordHash = (encoded: string): ParsedPasswordHash | null => {
   if (typeof encoded !== 'string' || encoded.length > 256) return null
-  const [algorithm, iterationText, saltText, hashText, extra] = encoded.split('$')
+  const [algorithm, iterationText, saltText, verifierText, extra] = encoded.split('$')
+  const format = algorithm === 'pbkdf2-sha256'
+    ? 'legacy'
+    : algorithm === 'pbkdf2-scram-sha256'
+      ? 'scram'
+      : null
   if (
     extra !== undefined ||
-    algorithm !== 'pbkdf2-sha256' ||
+    !format ||
     Number(iterationText) !== ADMIN_PASSWORD_ITERATIONS
   ) return null
 
   const salt = fromHex(saltText)
-  const derivedKey = fromHex(hashText)
-  if (!salt || salt.length !== 16 || !derivedKey || derivedKey.length !== 32) return null
+  const verifier = fromHex(verifierText)
+  if (!salt || salt.length !== 16 || !verifier || verifier.length !== 32) return null
 
-  return { iterations: ADMIN_PASSWORD_ITERATIONS, saltHex: saltText.toLowerCase(), derivedKey }
+  return { format, iterations: ADMIN_PASSWORD_ITERATIONS, saltHex: saltText.toLowerCase(), verifier }
 }
 
-/**
- * Validate a one-time challenge proof using the stored PBKDF2 verifier.
- * The derived key is never returned to the browser or written back to D1.
- */
-export const verifyPasswordProof = async (
-  derivedKey: Uint8Array,
-  username: string,
-  challenge: string,
-  proof: string,
-): Promise<boolean> => {
-  if (derivedKey.length !== 32 || !/^[0-9a-f]{64}$/i.test(challenge) || !/^[0-9a-f]{64}$/i.test(proof)) {
-    return false
-  }
-
+const hmacBytes = async (keyBytes: Uint8Array, value: string): Promise<Uint8Array> => {
   const key = await crypto.subtle.importKey(
     'raw',
-    derivedKey,
+    keyBytes,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
   )
-  const signature = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    textEncoder.encode(`salon-admin-login-v1:${username}:${challenge}`),
-  )
-  return constantTimeEqual(toHex(new Uint8Array(signature)), proof)
+  const signature = await crypto.subtle.sign('HMAC', key, textEncoder.encode(value))
+  return new Uint8Array(signature)
+}
+
+/**
+ * Convert a legacy PBKDF2 output into a SCRAM-style stored key. The stored
+ * value can verify proofs but cannot itself be used as the client's HMAC key.
+ */
+export const upgradePasswordHash = async (encoded: string): Promise<string | null> => {
+  const parsed = parsePasswordHash(encoded)
+  if (!parsed) return null
+  if (parsed.format === 'scram') return encoded
+
+  const clientKey = await hmacBytes(parsed.verifier, 'Client Key')
+  const storedKey = new Uint8Array(await crypto.subtle.digest('SHA-256', clientKey))
+  clientKey.fill(0)
+  return `pbkdf2-scram-sha256$${parsed.iterations}$${parsed.saltHex}$${toHex(storedKey)}`
+}
+
+/**
+ * Verify a SCRAM-style client proof. Only SHA-256/HMAC runs in Workers;
+ * the 600,000-round PBKDF2 operation stays on the trusted client.
+ */
+export const verifyPasswordProof = async (
+  storedKey: Uint8Array,
+  username: string,
+  challenge: string,
+  proof: string,
+): Promise<boolean> => {
+  if (storedKey.length !== 32 || !/^[0-9a-f]{64}$/i.test(challenge) || !/^[0-9a-f]{64}$/i.test(proof)) {
+    return false
+  }
+
+  const clientProof = fromHex(proof)
+  if (!clientProof || clientProof.length !== 32) return false
+  const authMessage = `salon-admin-login-v1:${username}:${challenge}`
+  const clientSignature = await hmacBytes(storedKey, authMessage)
+  const clientKey = new Uint8Array(32)
+  for (let index = 0; index < clientKey.length; index += 1) {
+    clientKey[index] = clientProof[index] ^ clientSignature[index]
+  }
+
+  const recoveredStoredKey = new Uint8Array(await crypto.subtle.digest('SHA-256', clientKey))
+  clientKey.fill(0)
+  clientSignature.fill(0)
+  return constantTimeEqual(toHex(recoveredStoredKey), toHex(storedKey))
 }
 
 export const sha256Hex = async (value: string): Promise<string> => {
