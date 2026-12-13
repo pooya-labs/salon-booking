@@ -42,7 +42,7 @@ Keep the Android secret `ANDROID_GOOGLE_SERVICES_JSON_BASE64` for the existing F
 In Cloudflare Dashboard → Workers & Pages → `salon-booking` → Settings → Variables and Secrets, configure:
 
 1. `SESSION_SECRET`: a random secret of at least 32 characters. It already exists on the current Worker; retain it.
-2. `ADMIN_BOOTSTRAP_TOKEN`: a new high-entropy one-time token used to create the first manager account.
+2. `ADMIN_BOOTSTRAP_TOKEN`: a one-time token used only to create the first manager account; delete it immediately after setup.
 3. `FCM_SERVICE_ACCOUNT_JSON`: the complete JSON key for a Firebase service account with permission to send Firebase Cloud Messaging messages. Keep this value only as a Worker secret.
 
 The Firebase service account project must be the same project registered by the website and Android app. After the first owner account is created, the manager notification settings must be set to that Firebase project ID and both the web browser/PWA and Android manager device must register their tokens.
