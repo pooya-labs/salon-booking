@@ -194,10 +194,20 @@ The APK is still a Firebase-configured debug-signed owner-validation build. Prod
 - [x] Reduced manager session lifetime from 30 days to 7 days.
 - [x] Added migration-level retention tests for future/recent booking preservation, cancelled future booking expiry, cascade deletion and transient table cleanup.
 - [x] Updated privacy, threat-model, deployment and project-state documents to reflect active Cloudflare runtime and the retention policy.
-- [ ] Run Linux/Windows CI, TypeScript build and migration tests; inspect failures before merge.
+- [x] Linux/build, Windows visual and Android CI checks passed for PR #14.
 - [ ] Preview production deletion candidates using aggregate counts only, without selecting customer names, phone numbers or notes.
-- [ ] After CI and preview review, merge/deploy Worker, D1 migration and hourly Cron. Verify Cron registration without reading customer fields.
+- [x] PR #14 merged as `66e68938c076550ece366dd5bf8d17d6a1041523`; CI passed on Linux/build, Windows visual and Android checks. Deployment workflow successfully applied migration 0014 and deployed Pages/Worker.
+- [x] Live Cloudflare API confirms hourly Cron `0 * * * *` and all five retention indexes are present.
+- [x] Aggregate-only pre-deployment preview: 0 eligible bookings, 2 future bookings preserved, 0 eligible past time blocks/audit entries/sessions; 1 expired challenge and 9 expired rate-limit rows. No customer fields were read.
 - [ ] Verify owner login, anonymous booking/lookup/cancel, Android manager API and push delivery remain functional.
 - [ ] Confirm backup/restore requirements with the owner before describing this as complete erasure.
 
 **Retention limitation:** Cloudflare D1 Free Time Travel is always on for seven days. This implementation deletes data from active D1 after the defined period; D1's provider-managed recovery history may retain earlier versions for up to a further seven days.
+
+
+### Production bootstrap-secret cleanup — 2026-12-13
+
+- [x] Aggregate-only query confirmed one admin account exists in the live salon D1 database.
+- [x] Removed the now-unneeded Worker secret `ADMIN_BOOTSTRAP_TOKEN` from the production Worker.
+- [x] Verified secret list now contains only `SESSION_SECRET` and `FCM_SERVICE_ACCOUNT_JSON`; values were not read.
+- [x] Bootstrap endpoint is fail-closed while the one-time token is absent; routine manager login is unaffected.
