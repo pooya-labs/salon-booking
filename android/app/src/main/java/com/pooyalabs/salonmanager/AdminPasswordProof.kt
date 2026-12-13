@@ -1,12 +1,13 @@
 package com.pooyalabs.salonmanager
 
+import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
  * Client-side implementation matching the web owner's PBKDF2-SHA256 verifier.
- * The derived key is used only to answer a short-lived HMAC challenge; the
- * password and derived key are never sent to the server.
+ * The derived key is used only to answer a short-lived SCRAM-style challenge;
+ * the password and derived key are never sent to the server.
  */
 object AdminPasswordProof {
     private const val ADMIN_PASSWORD_ITERATIONS = 600_000
@@ -27,19 +28,25 @@ object AdminPasswordProof {
         require(salt.size == 16) { "نمک رمزنگاری‌شده معتبر نیست." }
 
         val passwordBytes = password.toByteArray(Charsets.UTF_8)
-        val derivedKey = try {
+        val saltedPassword = try {
             pbkdf2Sha256(passwordBytes, salt, iterations)
         } finally {
             passwordBytes.fill(0)
         }
 
-        return try {
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(derivedKey, "HmacSHA256"))
-            encodeHex(mac.doFinal("salon-admin-login-v1:$username:$challenge".toByteArray(Charsets.UTF_8)))
-        } finally {
-            derivedKey.fill(0)
+        val clientKey = hmac(saltedPassword, "Client Key".toByteArray(Charsets.UTF_8))
+        val storedKey = MessageDigest.getInstance("SHA-256").digest(clientKey)
+        val authMessage = "salon-admin-login-v1:$username:$challenge".toByteArray(Charsets.UTF_8)
+        val clientSignature = hmac(storedKey, authMessage)
+        val proof = ByteArray(HASH_LENGTH_BYTES) { index ->
+            (clientKey[index].toInt() xor clientSignature[index].toInt()).toByte()
         }
+
+        saltedPassword.fill(0)
+        clientKey.fill(0)
+        storedKey.fill(0)
+        clientSignature.fill(0)
+        return encodeHex(proof)
     }
 
     private fun pbkdf2Sha256(password: ByteArray, salt: ByteArray, iterations: Int): ByteArray {
@@ -62,6 +69,12 @@ object AdminPasswordProof {
         u.fill(0)
         firstBlock.fill(0)
         return derived
+    }
+
+    private fun hmac(keyBytes: ByteArray, message: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
+        return mac.doFinal(message)
     }
 
     private fun decodeHex(value: String): ByteArray {
