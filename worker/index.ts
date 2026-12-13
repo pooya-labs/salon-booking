@@ -7,6 +7,7 @@ import {
   parseDateKey,
 } from './scheduling'
 import { createRateLimitBucketHash, getRateLimitWindow } from './rate-limit'
+import { purgeExpiredSalonData } from './retention'
 import {
   isBookingCancellable,
   isValidBookingReference,
@@ -906,5 +907,9 @@ export default {
       cors.forEach((value, key) => secured.headers.set(key, value))
     }
     return secured
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await purgeExpiredSalonData(env.DB)
   },
 }
