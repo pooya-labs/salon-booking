@@ -8,9 +8,9 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val relayUrl = providers.gradleProperty("SALON_RELAY_URL")
-    .orElse(providers.environmentVariable("SALON_RELAY_URL"))
-    .orElse("")
+val apiBaseUrl = providers.gradleProperty("SALON_API_URL")
+    .orElse(providers.environmentVariable("SALON_API_URL"))
+    .orElse("https://salon-booking.pooyagame141.workers.dev")
     .get()
 
 android {
@@ -23,7 +23,7 @@ android {
         targetSdk = 36
         versionCode = 4
         versionName = "1.3.0"
-        buildConfigField("String", "RELAY_URL", "\"" + relayUrl.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+        buildConfigField("String", "API_BASE_URL", "\""+ apiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
