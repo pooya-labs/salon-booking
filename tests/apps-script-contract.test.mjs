@@ -53,7 +53,7 @@ test('Worker implements all native manager and dashboard endpoints', () => {
     }
   }
   assert.ok(api.includes('const weekdayMatch'))
-  assert.ok(api.includes(String.raw`schedule\\/weekly\\/`))
+  assert.ok(api.includes(String.raw`schedule\/weekly\/`))
 })
 
 test('Web and native Android sessions use hashed opaque tokens', () => {
