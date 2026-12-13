@@ -33,7 +33,7 @@ test('legacy PBKDF2 verifiers upgrade to SCRAM stored keys and validate client p
   assert.equal(legacyParsed.format, 'legacy')
   const upgraded = await upgradePasswordHash(legacyHash)
   assert.ok(upgraded)
-  assert.match(upgraded, /^pbkdf2-scram-sha256\\$600000\\$/)
+  assert.ok(upgraded.startsWith('pbkdf2-scram-sha256$600000$'))
 
   const parsed = parsePasswordHash(upgraded)
   assert.ok(parsed)
