@@ -79,7 +79,7 @@ The browser checks used by CI are also available through npm run test:browser an
 
 A push to `main` builds the existing GitHub Pages site, deploys the Cloudflare Worker, applies pending D1 migrations, and then publishes the static frontend. The frontend build uses `VITE_SALON_API_URL` pointing to the existing `salon-booking.pooyagame141.workers.dev` Worker.
 
-Before deployment, add the GitHub Actions secret `CLOUDFLARE_API_TOKEN` with Workers Scripts Write and D1 Edit permissions for the project account. Configure the Worker secrets `ADMIN_BOOTSTRAP_TOKEN` and `FCM_SERVICE_ACCOUNT_JSON` in the Cloudflare dashboard before first-owner setup and remote push delivery.
+Before deployment, add the GitHub Actions secret `CLOUDFLARE_API_TOKEN` with Workers Scripts Write and D1 Edit permissions for the project account. `ADMIN_BOOTSTRAP_TOKEN` was used only for the first manager account and has been removed from the live Worker after initialization. Keep `FCM_SERVICE_ACCOUNT_JSON` and `SESSION_SECRET` as Worker secrets.
 
 The Android manager build uses the same Worker API endpoint. Its Firebase Android configuration remains injected from `ANDROID_GOOGLE_SERVICES_JSON_BASE64`; the app package name and Firebase project registration stay unchanged.
 
@@ -102,7 +102,7 @@ The Pages deployment workflow also deploys the Cloudflare Worker and applies add
 
 ## Latest project update — 13 December 2026
 
-The Cloudflare-native runtime is now live after merge of PR #9. The website keeps its existing GitHub Pages URL while the website and Android manager use the Cloudflare Worker API. The new seven-day retention policy is being implemented on a dedicated branch and will be deployed only after automated tests pass. The live D1 database is not edited by this documentation change.
+The Cloudflare-native runtime is now live after merge of PR #9. The website keeps its existing GitHub Pages URL while the website and Android manager use the Cloudflare Worker API. The seven-day retention policy is deployed on the live Worker and D1 database. The live Cron runs hourly; future appointments are preserved and completed/cancelled booking records are deleted from active D1 after their seven-day window. D1 Time Travel may retain deleted versions for up to another seven days.
 
 ## Historical project update — 10 November 2026
 
