@@ -32,14 +32,43 @@ const derivePasswordKey = async (password: string, salt: Uint8Array, iterations:
   return new Uint8Array(derived)
 }
 
-/** Build the same PBKDF2 verifier format used by the existing D1 admin records. */
-export const createPasswordHash = async (password: string): Promise<string> => {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const derivedKey = await derivePasswordKey(password, salt, PASSWORD_ITERATIONS)
-  return `pbkdf2-sha256$${PASSWORD_ITERATIONS}$${toHex(salt)}$${toHex(derivedKey)}`
+const hmacBytes = async (keyBytes: Uint8Array, message: string): Promise<Uint8Array> => {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(message)))
 }
 
-/** Prove knowledge of the password-derived key without sending the password or verifier. */
+const sha256Bytes = async (value: Uint8Array): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.digest('SHA-256', value))
+
+const xorBytes = (left: Uint8Array, right: Uint8Array): Uint8Array => {
+  if (left.length !== right.length) throw new Error('اندازهٔ دادهٔ امنیتی معتبر نیست.')
+  return left.map((value, index) => value ^ right[index])
+}
+
+/**
+ * Build a SCRAM-style stored verifier. The database receives SHA-256(ClientKey),
+ * not the PBKDF2 output or ClientKey itself.
+ */
+export const createPasswordHash = async (password: string): Promise<string> => {
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const saltedPassword = await derivePasswordKey(password, salt, PASSWORD_ITERATIONS)
+  const clientKey = await hmacBytes(saltedPassword, 'Client Key')
+  const storedKey = await sha256Bytes(clientKey)
+  saltedPassword.fill(0)
+  clientKey.fill(0)
+  return `pbkdf2-scram-sha256$${PASSWORD_ITERATIONS}$${toHex(salt)}$${toHex(storedKey)}`
+}
+
+/**
+ * Create a SCRAM-style proof from the password and one-time server challenge.
+ * Neither the password, salted PBKDF2 key, nor ClientKey is sent to the server.
+ */
 export const createLoginProof = async (
   password: string,
   username: string,
@@ -48,18 +77,16 @@ export const createLoginProof = async (
   iterations: number,
 ): Promise<string> => {
   if (!/^[0-9a-f]{64}$/i.test(challenge)) throw new Error('درخواست امن ورود منقضی یا نامعتبر است.')
-  const derivedKey = await derivePasswordKey(password, fromHex(saltHex), iterations)
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    derivedKey,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const signature = await crypto.subtle.sign(
-    'HMAC',
-    hmacKey,
-    encoder.encode(`salon-admin-login-v1:${username}:${challenge}`),
-  )
-  return toHex(new Uint8Array(signature))
+  const saltedPassword = await derivePasswordKey(password, fromHex(saltHex), iterations)
+  const clientKey = await hmacBytes(saltedPassword, 'Client Key')
+  const storedKey = await sha256Bytes(clientKey)
+  const authMessage = `salon-admin-login-v1:${username}:${challenge}`
+  const clientSignature = await hmacBytes(storedKey, authMessage)
+  const proof = xorBytes(clientKey, clientSignature)
+
+  saltedPassword.fill(0)
+  clientKey.fill(0)
+  storedKey.fill(0)
+  clientSignature.fill(0)
+  return toHex(proof)
 }
