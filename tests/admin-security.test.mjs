@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import {
   clearSessionCookie,
   constantTimeEqual,
   parsePasswordHash,
+  upgradePasswordHash,
   verifyPasswordProof,
   createSessionToken,
   getSessionCookie,
@@ -14,26 +15,36 @@ import {
   validAdminUsername,
 } from '../worker/admin-security.ts'
 
-test('stored 600k PBKDF2 verifiers validate one-time HMAC proofs without Worker-side derivation', async () => {
+test('legacy PBKDF2 verifiers upgrade to SCRAM stored keys and validate client proofs', async () => {
   const password = '48273915'
   const salt = randomBytes(16)
   const derivedKey = pbkdf2Sync(password, salt, 600_000, 32, 'sha256')
-  const hash = `pbkdf2-sha256$600000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
+  const legacyHash = `pbkdf2-sha256$600000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
   const challenge = 'ab'.repeat(32)
   const username = 'shayan'
-  const proof = createHmac('sha256', derivedKey)
-    .update(`salon-admin-login-v1:${username}:${challenge}`)
-    .digest('hex')
+  const authMessage = `salon-admin-login-v1:${username}:${challenge}`
+  const clientKey = createHmac('sha256', derivedKey).update('Client Key').digest()
+  const storedKey = createHash('sha256').update(clientKey).digest()
+  const clientSignature = createHmac('sha256', storedKey).update(authMessage).digest()
+  const proof = Buffer.from(clientKey.map((value, index) => value ^ clientSignature[index])).toString('hex')
 
-  const parsed = parsePasswordHash(hash)
+  const legacyParsed = parsePasswordHash(legacyHash)
+  assert.ok(legacyParsed)
+  assert.equal(legacyParsed.format, 'legacy')
+  const upgraded = await upgradePasswordHash(legacyHash)
+  assert.ok(upgraded)
+  assert.match(upgraded, /^pbkdf2-scram-sha256\\$600000\\$/)
+
+  const parsed = parsePasswordHash(upgraded)
   assert.ok(parsed)
-  assert.equal(parsed.iterations, 600_000)
+  assert.equal(parsed.format, 'scram')
   assert.equal(parsed.saltHex, salt.toString('hex'))
-  assert.equal(await verifyPasswordProof(parsed.derivedKey, username, challenge, proof), true)
-  assert.equal(await verifyPasswordProof(parsed.derivedKey, username, challenge, '0'.repeat(64)), false)
-  assert.equal(await verifyPasswordProof(parsed.derivedKey, 'other-user', challenge, proof), false)
+  assert.equal(parsed.verifier.toString(), storedKey.toString())
+  assert.equal(await verifyPasswordProof(parsed.verifier, username, challenge, proof), true)
+  assert.equal(await verifyPasswordProof(parsed.verifier, username, challenge, '0'.repeat(64)), false)
+  assert.equal(await verifyPasswordProof(parsed.verifier, 'other-user', challenge, proof), false)
   assert.equal(parsePasswordHash('not-a-valid-hash'), null)
-  assert.equal(parsePasswordHash(hash.replace('$600000$', '$100000$')), null)
+  assert.equal(parsePasswordHash(legacyHash.replace('$600000$', '$100000$')), null)
 })
 test('session tokens are unpredictable-looking, 256-bit hex values', () => {
   const first = createSessionToken()
