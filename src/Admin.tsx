@@ -292,7 +292,7 @@ export function AdminApp({ demoMode }: { demoMode: boolean }) {
             {view === 'checking' ? (
               <><h1>در حال بررسی دسترسی…</h1><p>وضعیت نشست امن شما بررسی می‌شود.</p></>
             ) : view === 'setup-blocked' ? (
-              <><h1>پنل هنوز آماده نیست.</h1><p>برای فعال‌کردن مدیریت، ابتدا بک‌اند Cloudflare Workers و دیتابیس D1 باید مستقر شوند و مدیر نخست با کلید یک‌بارمصرف راه‌اندازی حساب خود را بسازد.</p><div className="admin-notice"><ShieldCheck size={17} /><span>هیچ گذرواژه پیش‌فرضی وجود ندارد. راه‌اندازی مدیر باید با کلید یک‌بارمصرف امن انجام شود.</span></div>{formError && <p className="admin-error" role="alert">{formError}</p>}</>
+              <><h1>پنل هنوز آماده نیست.</h1><p>برای فعال‌کردن مدیریت، ابتدا بک‌اند Cloudflare Workers و دیتابیس D1 باید مستقر شوند و مدیر نخست با کلید یک‌بارمصرف راه‌اندازی حساب خود را بسازد.</p><div className="admin-notice"><ShieldCheck size={17} /><span>هیچ گذرواژه پیش‌فرضی وجود ندارد. راه‌اندازی مدیر باید با کلید یک‌بارمصرف انجام شود.</span></div>{formError && <p className="admin-error" role="alert">{formError}</p>}</>
             ) : (
               <>
                 <h1>{view === 'bootstrap' ? 'ساخت حساب مدیر' : 'خوش برگشتید.'}</h1>
