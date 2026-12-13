@@ -57,6 +57,13 @@ interface BookingRow {
 interface AdminRequestBody {
   username?: unknown
   password?: unknown
+  firstName?: unknown
+  lastName?: unknown
+  phone?: unknown
+  serviceId?: unknown
+  time?: unknown
+  emailEnabled?: unknown
+  firebaseProjectId?: unknown
   status?: unknown
   name?: unknown
   description?: unknown
@@ -1384,8 +1391,69 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (!user) return errorResponse('unauthorized', 'برای ادامه وارد پنل مدیریت شوید.', 401)
 
     if (url.pathname === '/api/admin/bookings') {
+      if (request.method === 'GET') return await getAdminBookings(request, env)
+      if (request.method === 'POST') {
+        if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+        return await createManualBooking(request, env, user)
+      }
+      return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+    }
+
+    const bookingDeleteMatch = /^\\/api\\/admin\\/bookings\\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    if (bookingDeleteMatch && request.method === 'DELETE') {
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await deleteAdminBooking(env, user, bookingDeleteMatch[1])
+    }
+
+    if (url.pathname === '/api/admin/day-schedule') {
       if (request.method !== 'GET') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
-      return await getAdminBookings(request, env)
+      return await getDaySchedule(request, env)
+    }
+
+    if (url.pathname === '/api/admin/time-blocks') {
+      if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await createTimeBlock(request, env, user)
+    }
+
+    const timeBlockMatch = /^\\/api\\/admin\\/time-blocks\\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    if (timeBlockMatch && request.method === 'DELETE') {
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await deleteTimeBlock(env, user, timeBlockMatch[1])
+    }
+
+    if (url.pathname === '/api/admin/notifications') {
+      if (request.method === 'GET') return await getNotificationSettings(env)
+      if (request.method === 'PUT') {
+        if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+        return await saveNotificationSettings(request, env, user)
+      }
+      return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+    }
+
+    if (url.pathname === '/api/admin/push-subscriptions') {
+      if (!['POST', 'DELETE'].includes(request.method)) return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      const input = await readBody(request)
+      const token = typeof input?.token === 'string' ? input.token.trim() : ''
+      if (!token || token.length > 4096) return errorResponse('invalid_token', 'توکن دستگاه معتبر نیست.', 400)
+      if (request.method === 'POST') {
+        await env.DB.prepare(
+          `INSERT INTO push_subscriptions (token, device, is_active, updated_at)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(token) DO UPDATE SET device = excluded.device, is_active = 1, updated_at = excluded.updated_at`,
+        ).bind(token, typeof input?.device === 'string' ? input.device.slice(0, 100) : 'web', new Date().toISOString()).run()
+        return json({ ok: true })
+      }
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE token = ?').bind(token).run()
+      return json({ ok: true })
+    }
+
+    if (url.pathname === '/api/admin/notifications/test') {
+      if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!env.FCM_SERVICE_ACCOUNT_JSON) return errorResponse('push_not_configured', 'کلید سرویس Firebase در تنظیمات Cloudflare ثبت نشده است.', 503)
+      await sendOwnerPush(env, { title: 'آزمایش اعلان آرایشگاه شایان', body: 'اتصال اعلان Cloudflare و Firebase برقرار است.', tag: 'salon-test-' + Date.now() })
+      return json({ ok: true })
     }
 
     if (url.pathname === '/api/admin/services') {
