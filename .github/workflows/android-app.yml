@@ -6,14 +6,22 @@ on:
     paths:
       - "android/**"
       - "relay/Code.gs"
+      - "worker/**"
+      - "migrations/**"
+      - "wrangler.toml"
       - "tests/android-source-contract.test.mjs"
+      - "tests/apps-script-contract.test.mjs"
       - ".github/workflows/android-app.yml"
   push:
     branches: [main]
     paths:
       - "android/**"
       - "relay/Code.gs"
+      - "worker/**"
+      - "migrations/**"
+      - "wrangler.toml"
       - "tests/android-source-contract.test.mjs"
+      - "tests/apps-script-contract.test.mjs"
       - ".github/workflows/android-app.yml"
   workflow_dispatch:
 
@@ -58,7 +66,7 @@ jobs:
           fi
       - name: Build and run focused Android unit tests
         env:
-          SALON_RELAY_URL: ${{ vars.SALON_RELAY_URL }}
+          SALON_API_URL: https://salon-booking.pooyagame141.workers.dev
         run: gradle -p android :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:

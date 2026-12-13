@@ -1,4 +1,4 @@
-import { handleAdminRequest, type AdminEnv } from './admin-api'
+import { handleAdminRequest, sendOwnerPush, type AdminEnv } from './admin-api'
 import {
   getLocalDateKey,
   isValidIanaTimeZone,
@@ -26,6 +26,7 @@ interface ServiceRow {
   id: string
   name: string
   description: string
+  category?: string
   duration_minutes: number
   price_amount: number
   price_currency: string
@@ -44,6 +45,8 @@ interface BookingInput {
   date?: unknown
   time?: unknown
   name?: unknown
+  firstName?: unknown
+  lastName?: unknown
   phone?: unknown
   note?: unknown
   reference?: unknown
@@ -292,18 +295,23 @@ const getAvailability = async (
   const dayEnd = localDateTimeToUtc(nextDateKey, '00:00', settings.timezone)
   if (!dayStart || !dayEnd) throw new Error('invalid_salon_timezone')
 
-  const bookings = await db
-    .prepare(
+  const [bookings, blocks] = await Promise.all([
+    db.prepare(
       `SELECT starts_at, ends_at FROM bookings
        WHERE status IN ('pending', 'confirmed')
          AND starts_at < ? AND ends_at > ?`,
-    )
-    .bind(dayEnd.toISOString(), dayStart.toISOString())
-    .all<BookingRow>()
+    ).bind(dayEnd.toISOString(), dayStart.toISOString()).all<BookingRow>(),
+    db.prepare(
+      'SELECT starts_at, ends_at FROM time_blocks WHERE starts_at < ? AND ends_at > ?',
+    ).bind(dayEnd.toISOString(), dayStart.toISOString()).all<{ starts_at: string; ends_at: string }>(),
+  ])
 
-  const occupied = (bookings.results ?? []).map((booking) => ({
-    start: Date.parse(booking.starts_at),
-    end: Date.parse(booking.ends_at),
+  const occupied = [
+    ...(bookings.results ?? []),
+    ...(blocks.results ?? []),
+  ].map((item) => ({
+    start: Date.parse(item.starts_at),
+    end: Date.parse(item.ends_at),
   }))
 
   const bookingDuration = service.duration_minutes + settings.bufferMinutes
@@ -369,7 +377,7 @@ const readJsonBody = async (request: Request): Promise<BookingInput | null> => {
 const handlePublicServices = async (db: D1Database) => {
   const result = await db
     .prepare(
-      `SELECT id, name, description, duration_minutes, price_amount, price_currency
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency
        FROM services WHERE is_active = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC`,
     )
     .all<ServiceRow>()
@@ -380,6 +388,7 @@ const handlePublicServices = async (db: D1Database) => {
       id: service.id,
       name: service.name,
       description: service.description,
+      category: service.category ?? 'عمومی',
       durationMinutes: service.duration_minutes,
       priceAmount: service.price_amount,
       priceCurrency: service.price_currency,
@@ -463,12 +472,15 @@ const replayIdempotentBooking = async (
 
   return json({
     ok: true,
+    reference: booking.reference,
+    manageToken: managementToken,
     booking: { ...booking, managementToken },
     replayed: true,
   }, 200)
 }
 
-const handleCreateBooking = async (request: Request, db: D1Database) => {
+const handleCreateBooking = async (request: Request, env: Env) => {
+  const db = env.DB
   const input = await readJsonBody(request)
   if (!input) return errorResponse('invalid_request', 'درخواست معتبر نیست.', 400)
 
@@ -481,7 +493,10 @@ const handleCreateBooking = async (request: Request, db: D1Database) => {
   const serviceId = typeof input.serviceId === 'string' ? input.serviceId.trim() : ''
   const date = typeof input.date === 'string' ? input.date : ''
   const time = typeof input.time === 'string' ? input.time : ''
-  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : ''
+  const firstName = typeof input.firstName === 'string' ? input.firstName.trim() : ''
+  const lastName = typeof input.lastName === 'string' ? input.lastName.trim() : ''
+  const suppliedName = typeof input.name === 'string' ? input.name : `${firstName} ${lastName}`
+  const name = suppliedName.trim().replace(/\s+/g, ' ')
   const phone = typeof input.phone === 'string' ? normalizePhone(input.phone) : null
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : ''
 
@@ -604,8 +619,16 @@ const handleCreateBooking = async (request: Request, db: D1Database) => {
     throw error
   }
 
+  await sendOwnerPush(env, {
+    title: 'نوبت جدید: ' + name,
+    body: service.name + ' - ' + date + ' ' + time,
+    tag: 'booking-' + id,
+  })
+
   return json({
     ok: true,
+    reference,
+    manageToken: managementToken,
     booking: { ...bookingResponse, managementToken },
   }, 201)
 }
@@ -780,7 +803,7 @@ const handleWorkerRequest = async (request: Request, env: Env): Promise<Response
       const limitResponse = await enforcePublicRateLimit(env.DB, request, env.SESSION_SECRET, 'booking', 10, 900)
       if (limitResponse) return limitResponse
       try {
-        return await handleCreateBooking(request, env.DB)
+        return await handleCreateBooking(request, env)
       } catch {
         return errorResponse('booking_unavailable', 'ثبت نوبت در حال حاضر ممکن نیست.', 503)
       }
@@ -850,9 +873,38 @@ const withSecurityHeaders = (response: Response, request: Request): Response => 
   })
 }
 
+const TRUSTED_BROWSER_ORIGINS = new Set([
+  'https://pooya-labs.github.io',
+])
+
+const corsHeadersFor = (request: Request): Headers => {
+  const headers = new Headers()
+  const origin = request.headers.get('origin')
+  if (!origin || !TRUSTED_BROWSER_ORIGINS.has(origin)) return headers
+  headers.set('access-control-allow-origin', origin)
+  headers.set('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+  headers.set('access-control-allow-headers', 'Accept, Content-Type, Idempotency-Key, X-Salon-Session-Id, X-Admin-Bootstrap-Token')
+  headers.set('access-control-max-age', '86400')
+  headers.append('vary', 'Origin')
+  return headers
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = corsHeadersFor(request)
+    const origin = request.headers.get('origin')
+    if (request.method === 'OPTIONS') {
+      if (!origin || !TRUSTED_BROWSER_ORIGINS.has(origin)) {
+        return new Response(null, { status: 403 })
+      }
+      return new Response(null, { status: 204, headers: cors })
+    }
+
     const response = await handleWorkerRequest(request, env)
-    return withSecurityHeaders(response, request)
+    const secured = withSecurityHeaders(response, request)
+    if (cors.has('access-control-allow-origin')) {
+      cors.forEach((value, key) => secured.headers.set(key, value))
+    }
+    return secured
   },
 }

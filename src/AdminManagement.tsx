@@ -384,7 +384,7 @@ export function AdminManagement() {
         method: 'PUT', credentials: 'same-origin',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({
-          emailEnabled: notificationSettings.emailEnabled,
+          emailEnabled: false,
           firebaseProjectId: notificationSettings.firebaseProjectId.trim(),
         }),
       })
@@ -561,7 +561,7 @@ export function AdminManagement() {
           <section className="admin-manage-panel">
             <div className="admin-manage-panel-heading"><div><h3>اعلان روی گوشی مدیر</h3><p>بعد از ثبت نوبت آنلاین یا تلفنی، اعلان مستقیم روی همین دستگاه ارسال می‌شود.</p></div><Bell size={19} /></div>
             <div className="admin-notification-status"><strong>{notificationSettings.pushReady ? 'اعلان گوشی آماده است' : 'اعلان گوشی هنوز راه‌اندازی نشده'}</strong><span>{toPersianDigits(notificationSettings.pushDeviceCount)} دستگاه ثبت‌شده</span></div>
-            <p className="admin-form-hint">برای فعال‌سازی باید تنظیمات رایگان Firebase Web Push در GitHub و Google Apps Script یک‌بار تکمیل شود. سپس این دکمه اجازه اعلان را از همین گوشی می‌گیرد.</p>
+            <p className="admin-form-hint">برای فعال‌سازی، تنظیمات Firebase وب و کلید Service Account در Cloudflare باید تکمیل شود. سپس این دکمه اجازه اعلان را از همین گوشی می‌گیرد.</p>
             <div className="admin-notification-actions">
               <button type="button" className="button button-dark" disabled={pushBusy} onClick={() => void enablePushNotifications()}>{pushBusy ? 'در حال فعال‌سازی…' : 'فعال‌کردن اعلان این گوشی'} <Bell size={15} /></button>
               <button type="button" className="admin-light-button" disabled={pushBusy || !notificationSettings.pushReady} onClick={() => void sendPushTest()}>ارسال اعلان آزمایشی</button>
@@ -571,8 +571,8 @@ export function AdminManagement() {
             <div className="admin-manage-panel-heading"><div><h3>تنظیمات ایمیل</h3><p>اعلان ایمیل لازم نیست روشن باشد؛ پیش‌فرض خاموش است.</p></div><Mail size={19} /></div>
             <form className="admin-manage-form" onSubmit={saveNotifications}>
               <label><span>شناسه پروژه Firebase</span><input value={notificationSettings.firebaseProjectId} onChange={(event) => setNotificationSettings((current) => ({ ...current, firebaseProjectId: event.target.value.trim() }))} placeholder="firebase-project-id" dir="ltr" /></label>
-              <label className="admin-check-line"><input type="checkbox" checked={notificationSettings.emailEnabled} onChange={(event) => setNotificationSettings((current) => ({ ...current, emailEnabled: event.target.checked }))} /><span>ارسال ایمیل برای هر نوبت {notificationSettings.emailEnabled ? 'فعال' : 'خاموش'}</span></label>
-              <p className="admin-form-hint">برای اعلان گوشی، شناسه پروژه باید با تنظیمات Firebase وب‌اپ و متغیرهای GitHub Actions یکسان باشد. کلید خصوصی Firebase هرگز در این پنل وارد نمی‌شود.</p>
+              <p className="admin-form-hint">ارسال ایمیل در نسخه Cloudflare فعلاً غیرفعال است. اعلان‌های رزرو از طریق Firebase Cloud Messaging روی گوشی مدیر ارسال می‌شوند.</p>
+              <p className="admin-form-hint">شناسه پروژه باید با Firebase وب‌اپ و Service Account تنظیم‌شده در Cloudflare یکسان باشد. کلید خصوصی Firebase را در این پنل وارد نکنید.</p>
               <button className="button button-dark admin-manage-submit" disabled={notificationsSaving || notificationsLoading}>{notificationsSaving ? 'در حال ذخیره…' : 'ذخیره تنظیمات اعلان'} <Save size={15} /></button>
             </form>
           </section>

@@ -292,7 +292,7 @@ export function AdminApp({ demoMode }: { demoMode: boolean }) {
             {view === 'checking' ? (
               <><h1>در حال بررسی دسترسی…</h1><p>وضعیت نشست امن شما بررسی می‌شود.</p></>
             ) : view === 'setup-blocked' ? (
-              <><h1>پنل هنوز آماده نیست.</h1><p>برای فعال‌کردن مدیریت، ابتدا Web App اپس‌اسکریپت و دیتابیس Google Sheets باید توسط صاحب حساب راه‌اندازی شوند.</p><div className="admin-notice"><ShieldCheck size={17} /><span>هیچ گذرواژه پیش‌فرضی وجود ندارد. راه‌اندازی مدیر باید با کلید یک‌بارمصرف امن انجام شود.</span></div>{formError && <p className="admin-error" role="alert">{formError}</p>}</>
+              <><h1>پنل هنوز آماده نیست.</h1><p>برای فعال‌کردن مدیریت، ابتدا بک‌اند Cloudflare Workers و دیتابیس D1 باید مستقر شوند و مدیر نخست با کلید یک‌بارمصرف راه‌اندازی حساب خود را بسازد.</p><div className="admin-notice"><ShieldCheck size={17} /><span>هیچ گذرواژه پیش‌فرضی وجود ندارد. راه‌اندازی مدیر باید با کلید یک‌بارمصرف انجام شود.</span></div>{formError && <p className="admin-error" role="alert">{formError}</p>}</>
             ) : (
               <>
                 <h1>{view === 'bootstrap' ? 'ساخت حساب مدیر' : 'خوش برگشتید.'}</h1>
@@ -300,7 +300,7 @@ export function AdminApp({ demoMode }: { demoMode: boolean }) {
                 <form className="admin-auth-form" onSubmit={submitAuth}>
                   {view === 'bootstrap' && <label><span>کلید راه‌اندازی یک‌بارمصرف</span><input type="password" autoComplete="off" required value={bootstrapToken} onChange={(event) => setBootstrapToken(event.target.value)} placeholder="Bootstrap secret" /></label>}
                   <label><span>نام کاربری</span><input autoComplete="username" required minLength={3} maxLength={32} value={username} onChange={(event) => setUsername(event.target.value)} placeholder="نام کاربری مدیر" /></label>
-                  <label><span>گذرواژه {view === 'bootstrap' && '(حداقل ۱۲ نویسه)'}</span><input type="password" autoComplete={view === 'bootstrap' ? 'new-password' : 'current-password'} required minLength={view === 'bootstrap' ? 12 : 1} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="گذرواژه" /></label>
+                  <label><span>گذرواژه {view === 'bootstrap' && '(دقیقاً ۸ رقم)'}</span><input type="password" inputMode={view === 'bootstrap' ? 'numeric' : 'text'} autoComplete={view === 'bootstrap' ? 'new-password' : 'current-password'} required minLength={view === 'bootstrap' ? 8 : 1} maxLength={view === 'bootstrap' ? 8 : 128} pattern={view === 'bootstrap' ? '\\d{8}' : undefined} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="گذرواژه" /></label>
                   {formError && <p className="admin-error" role="alert">{formError}</p>}
                   <button className="button button-dark admin-auth-submit" disabled={formBusy}>{formBusy ? 'در حال بررسی…' : view === 'bootstrap' ? 'ساخت حساب امن' : 'ورود به پنل'} <ArrowLeft size={16} /></button>
                 </form>

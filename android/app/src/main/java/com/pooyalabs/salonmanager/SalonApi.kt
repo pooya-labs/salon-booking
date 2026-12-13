@@ -11,9 +11,9 @@ import java.util.concurrent.TimeUnit
 
 class ApiException(message: String, val status: Int = 0) : IOException(message)
 
-/** Direct native client for the same Apps Script proxy envelope used by the website. */
+/** Direct native client for the Cloudflare Worker API. */
 class SalonApi(
-    private val relayUrl: String = BuildConfig.RELAY_URL,
+    private val apiBaseUrl: String = BuildConfig.API_BASE_URL,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -24,33 +24,28 @@ class SalonApi(
 ) {
     fun call(sessionId: String, path: String, method: String = "GET", payload: JSONObject? = null): JSONObject {
         require(path.startsWith("/api/")) { "مسیر درخواست معتبر نیست." }
-        if (relayUrl.isBlank()) throw ApiException("آدرس وب‌اپ Google Apps Script تنظیم نشده است.")
-        val headers = JSONObject().put("accept", "application/json")
-        if (payload != null) headers.put("content-type", "application/json")
-        val envelope = JSONObject()
-            .put("path", path)
-            .put("method", method.uppercase())
-            .put("headers", headers)
-            .put("body", payload?.toString() ?: JSONObject.NULL)
-            .put("sessionId", sessionId)
-        val request = Request.Builder()
-            .url(relayUrl)
-            .post(envelope.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .header("Accept", "application/json")
-            .build()
+        if (apiBaseUrl.isBlank()) throw ApiException("آدرس API کلاودفلر تنظیم نشده است.")
 
-        client.newCall(request).execute().use { response ->
+        val url = apiBaseUrl.trimEnd('/') + path
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("X-Salon-Session-Id", sessionId)
+
+        if (payload != null) {
+            builder.header("Content-Type", "application/json")
+        }
+        val requestBody = if (method.uppercase() in setOf("GET", "HEAD")) null
+            else (payload?.toString() ?: "{}").toRequestBody("application/json; charset=utf-8".toMediaType())
+        builder.method(method.uppercase(), requestBody)
+
+        client.newCall(builder.build()).execute().use { response ->
             val responseText = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiException("ارتباط با سرور برقرار نشد (HTTP " + response.code + ").", response.code)
-            val outer = try { JSONObject(responseText) } catch (_: Exception) {
-                throw ApiException("پاسخ سرور قابل خواندن نیست؛ نسخه Apps Script را به ۱.۵.۵ ارتقا دهید.")
+            val body = try { JSONObject(responseText) } catch (_: Exception) {
+                throw ApiException("پاسخ سرور قابل خواندن نیست.", response.code)
             }
-            val status = outer.optInt("status", 502)
-            val body = try { JSONObject(outer.optString("body", "{}")) } catch (_: Exception) {
-                throw ApiException("ساختار پاسخ سرور معتبر نیست.", status)
-            }
-            if (status !in 200..299 || body.optBoolean("ok") == false) {
-                throw ApiException(body.optString("message").ifBlank { "درخواست انجام نشد." }, status)
+            if (!response.isSuccessful || body.optBoolean("ok") == false) {
+                throw ApiException(body.optString("message").ifBlank { "درخواست انجام نشد." }, response.code)
             }
             return body
         }

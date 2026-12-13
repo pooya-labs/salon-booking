@@ -1,21 +1,41 @@
 # Shayan Barber Studio — Android App
 
-Native owner app displayed on Android as **Shayan Barber Studio**. The customer booking website remains on GitHub Pages. The app reuses the existing Apps Script owner API, session model, private Google Sheet and Firebase project; it does not create a second database.
+Native owner app displayed on Android as **Shayan Barber Studio**. The customer booking website keeps its existing GitHub Pages URL. The Cloudflare migration branch updates the app to call the Cloudflare Worker API directly instead of the Google Apps Script proxy.
 
-## Requirements
+## Cloudflare API
 
-- Android Studio with JDK 17 and Android SDK 36.
-- The existing Apps Script Web App must be upgraded to source version 1.5.5 (see `../relay/Code.gs`) and keep its current `/exec` URL.
-- Add the Android application `com.pooyalabs.salonmanager` inside the same Firebase project that sends the salon's booking notifications.
+- Worker API: `https://salon-booking.pooyagame141.workers.dev`
+- Android application ID: `com.pooyalabs.salonmanager` (unchanged).
+- The app sends its opaque manager session in `X-Salon-Session-Id`; the Worker stores only the SHA-256 digest.
+- The app uses the same D1-backed booking, schedule, service, time-block and notification endpoints as the website.
+- The app package identity and Firebase Android registration remain unchanged.
 
 ## Firebase setup
 
-1. Add an Android app with package `com.pooyalabs.salonmanager` in the existing Firebase project.
-2. Download `google-services.json` and place it in `android/app/`. Never commit this file.
-3. For GitHub Actions, save the Base64-encoded JSON as repository secret `ANDROID_GOOGLE_SERVICES_JSON_BASE64`.
-4. Keep the existing `SALON_RELAY_URL` repository Actions variable pointing to the active Apps Script `/exec` endpoint.
+1. Keep the existing Android app `com.pooyalabs.salonmanager` in the same Firebase project.
+2. Keep `google-services.json` in `android/app/` for local builds. Never commit this file.
+3. For GitHub Actions, keep the Base64-encoded JSON in `ANDROID_GOOGLE_SERVICES_JSON_BASE64`.
+4. The Worker must have the `FCM_SERVICE_ACCOUNT_JSON` secret configured to send remote notifications. The Firebase project ID selected in the manager notification settings must match the service-account project.
 
-Without Firebase configuration the project still compiles and the local notification preview works, but remote FCM registration is unavailable. The automated build reports this as a warning; do not use such an APK as the production manager app.
+The Firebase-configured build retains the existing native FCM service, notification channel, vibration, reboot reconciliation and WorkManager retry behavior. No Android app update is needed just to change the backend again once this Worker API endpoint is embedded in the build.
+
+## Build
+
+Open the `android/` folder in Android Studio, let Gradle sync, then run the `app` configuration. To build from a machine with Gradle 8.13 installed:
+
+    SALON_API_URL=https://salon-booking.pooyagame141.workers.dev gradle -p android :app:testDebugUnitTest :app:assembleDebug
+
+The debug APK is created at:
+
+    android/app/build/outputs/apk/debug/app-debug.apk
+
+The Android GitHub Actions workflow runs the source-contract checks and focused Kotlin unit tests, then uploads the APK as an artifact.
+
+## Fresh installation
+
+The D1 database is a clean start. After the Worker and Pages rollout, the manager must create the first account using the one-time Worker secret `ADMIN_BOOTSTRAP_TOKEN`, then configure timezone, services and working hours in the owner workspace. After login, the app registers its FCM token with the Worker.
+
+The current v1.2.0 APK is a debug-signed build and the repository does not yet have a persistent release keystore. Before replacing an installed APK, compare signing certificates. If the signatures differ, uninstall the old APK before installing the Cloudflare-enabled build; this clears local app data and requires the manager to sign in again.
 
 ## Interface design and themes
 

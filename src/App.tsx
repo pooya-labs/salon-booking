@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminApp } from './Admin'
 import { BookingManagement } from './BookingManagement'
 import { useDialogAccessibility } from './useDialogAccessibility'
 import { normalizePhoneNumber } from './phone'
 import {
-  ArrowLeft, ArrowUpLeft, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight,
+  ArrowLeft, ArrowUpLeft, Check, ChevronDown, ChevronLeft,
   Clock, MapPin, Menu, Phone, Scissors, ShieldCheck, Sparkles, Star, User, X
 } from 'lucide-react'
 
@@ -39,7 +39,7 @@ const defaultSalonServices: Service[] = [
   { id: 'srv-vip-04', name: 'پکیج VIP آرایشگاه شایان', detail: 'اصلاح کامل مو و ریش، فیشیال، شستشو و استایل نهایی به همراه پذیرایی VIP', category: 'پکیج', duration: 90, price: '۹۵۰,۰۰۰ تومان' },
 ]
 
-const DEMO_MODE = import.meta.env.MODE !== 'production' && !import.meta.env.VITE_SALON_RELAY_URL
+const DEMO_MODE = import.meta.env.MODE !== 'production' && !import.meta.env.VITE_SALON_API_URL
 
 const getInitialServices = (): Service[] => {
   if (DEMO_MODE) return demoServices
@@ -101,12 +101,12 @@ function BookingWizard({
   const [submitting, setSubmitting] = useState(false)
   const [bookingReference, setBookingReference] = useState<string | null>(null)
   const [manageToken, setManageToken] = useState<string | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [availableSlots, setAvailableSlots] = useState<string[]>([])
   const [slotsLoading, setSlotsLoading] = useState(false)
   const [slotsMessage, setSlotsMessage] = useState('')
-  const modalRef = useRef<HTMLDivElement>(null)
-  useDialogAccessibility(modalRef, onClose)
+  const modalRef = useDialogAccessibility<HTMLDivElement>(onClose)
 
   const dates = useMemo(() => {
     const list: { key: string; day: string; date: string }[] = []
@@ -192,6 +192,8 @@ function BookingWizard({
 
   const updateDraft = <K extends keyof BookingDraft>(key: K, value: BookingDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }))
+    // A changed booking payload is a new attempt and must get its own idempotency key.
+    setIdempotencyKey(null)
     setError('')
   }
 
@@ -240,9 +242,19 @@ function BookingWizard({
     }
 
     try {
+      const attemptKey = idempotencyKey ?? Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join('')
+      if (!idempotencyKey) setIdempotencyKey(attemptKey)
+
       const response = await fetch('/api/public/bookings', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'Idempotency-Key': attemptKey,
+        },
         body: JSON.stringify({
           serviceId: draft.serviceId,
           date: draft.date,
@@ -263,6 +275,7 @@ function BookingWizard({
       }
       setBookingReference(payload.reference)
       setManageToken(payload.manageToken ?? null)
+      setIdempotencyKey(null)
     } catch (bookingError) {
       setError(bookingError instanceof Error ? bookingError.message : 'ثبت نوبت با خطا مواجه شد.')
     } finally {
@@ -542,7 +555,7 @@ function App() {
           setCatalogMessage('')
         }
         setSalonTimezone(configResponse.ok && configPayload.configured ? configPayload.timezone ?? null : null)
-      } catch (loadError) {
+      } catch {
         if (controller.signal.aborted) return
         // Retain cached or fallback services; do not blank out the screen on transient network error
       }

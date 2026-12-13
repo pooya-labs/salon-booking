@@ -83,6 +83,16 @@ export const constantTimeEqual = (left: string, right: string): boolean => {
 export const createSessionToken = (): string =>
   toHex(crypto.getRandomValues(new Uint8Array(32)))
 
+export const getNativeSessionId = (request: Request): string | null => {
+  const value = request.headers.get('x-salon-session-id')?.trim() ?? ''
+  return /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[0-9a-f]{48})$/i.test(value)
+    ? value
+    : null
+}
+
+export const hashNativeSessionId = (sessionId: string): Promise<string> =>
+  sha256Hex(`session:${sessionId}`)
+
 export const getSessionCookie = (request: Request): string | null => {
   const cookie = request.headers.get('cookie') ?? ''
   for (const part of cookie.split(';')) {
@@ -103,15 +113,20 @@ export const clearSessionCookie = (): string =>
 
 export const isSameOriginRequest = (request: Request): boolean => {
   const origin = request.headers.get('origin')
-  if (!origin) return false
+  // Native Android clients do not send a browser Origin header; their opaque
+  // session ID is unguessable and is validated against the server-side hash.
+  if (!origin) return Boolean(getNativeSessionId(request))
 
   try {
-    if (new URL(origin).origin !== new URL(request.url).origin) return false
+    const sourceOrigin = new URL(origin).origin
+    const apiOrigin = new URL(request.url).origin
+    if (sourceOrigin === apiOrigin) return request.headers.get('sec-fetch-site') !== 'cross-site'
+    // The only cross-origin browser client is the existing GitHub Pages site.
+    // Requiring the opaque session header prevents form-based cross-site writes.
+    return sourceOrigin === 'https://pooya-labs.github.io' && Boolean(getNativeSessionId(request))
   } catch {
     return false
   }
-
-  return request.headers.get('sec-fetch-site') !== 'cross-site'
 }
 
 export const validAdminUsername = (value: string): boolean =>

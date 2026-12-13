@@ -4,6 +4,8 @@ import {
   createPasswordHash,
   createSessionToken,
   getSessionCookie,
+  getNativeSessionId,
+  hashNativeSessionId,
   hmacHex,
   isSameOriginRequest,
   sessionCookie,
@@ -24,6 +26,7 @@ export interface AdminEnv {
   DB: D1Database
   ADMIN_BOOTSTRAP_TOKEN?: string
   SESSION_SECRET?: string
+  FCM_SERVICE_ACCOUNT_JSON?: string
 }
 
 interface AdminUser {
@@ -54,9 +57,17 @@ interface BookingRow {
 interface AdminRequestBody {
   username?: unknown
   password?: unknown
+  firstName?: unknown
+  lastName?: unknown
+  phone?: unknown
+  serviceId?: unknown
+  time?: unknown
+  emailEnabled?: unknown
+  firebaseProjectId?: unknown
   status?: unknown
   name?: unknown
   description?: unknown
+  category?: unknown
   durationMinutes?: unknown
   priceAmount?: unknown
   priceCurrency?: unknown
@@ -78,12 +89,13 @@ interface AdminRequestBody {
   intervals?: unknown
 }
 
-const SESSION_TTL_SECONDS = 12 * 60 * 60
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 interface AdminServiceRow {
   id: string
   name: string
   description: string
+  category: string
   duration_minutes: number
   price_amount: number
   price_currency: string
@@ -149,6 +161,7 @@ const readServiceValues = (
 ): Omit<AdminServiceRow, 'id'> | null => {
   const name = input.name === undefined ? current?.name : input.name
   const description = input.description === undefined ? (current?.description ?? '') : input.description
+  const category = input.category === undefined ? (current?.category ?? 'عمومی') : input.category
   const duration = input.durationMinutes === undefined ? current?.duration_minutes : input.durationMinutes
   const price = input.priceAmount === undefined ? current?.price_amount : input.priceAmount
   const currency = input.priceCurrency === undefined ? current?.price_currency : input.priceCurrency
@@ -157,6 +170,7 @@ const readServiceValues = (
 
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) return null
   if (typeof description !== 'string' || description.length > 300) return null
+  if (typeof category !== 'string' || category.trim().length < 1 || category.trim().length > 40) return null
   if (!Number.isInteger(duration) || Number(duration) < 5 || Number(duration) > 480) return null
   if (!Number.isSafeInteger(price) || Number(price) < 0 || Number(price) > 2_000_000_000) return null
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null
@@ -166,6 +180,7 @@ const readServiceValues = (
   return {
     name: name.trim(),
     description: description.trim(),
+    category: category.trim(),
     duration_minutes: Number(duration),
     price_amount: Number(price),
     price_currency: currency,
@@ -210,7 +225,7 @@ const readSettings = async (env: AdminEnv) => {
 
 const getAdminServices = async (env: AdminEnv) => {
   const result = await env.DB.prepare(
-    `SELECT id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order
      FROM services ORDER BY is_active DESC, sort_order ASC, name COLLATE NOCASE ASC`,
   ).all<AdminServiceRow>()
 
@@ -220,6 +235,7 @@ const getAdminServices = async (env: AdminEnv) => {
       id: service.id,
       name: service.name,
       description: service.description,
+      category: service.category,
       durationMinutes: service.duration_minutes,
       priceAmount: service.price_amount,
       priceCurrency: service.price_currency,
@@ -239,10 +255,10 @@ const createAdminService = async (request: Request, env: AdminEnv, user: AdminSe
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO services
-       (id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      id, values.name, values.description, values.duration_minutes, values.price_amount,
+      id, values.name, values.description, values.category, values.duration_minutes, values.price_amount,
       values.price_currency, values.is_active, values.sort_order,
     ),
     writeAudit(env, user, 'service.created', 'service', id, {
@@ -262,7 +278,7 @@ const updateAdminService = async (
   if (!input) return errorResponse('invalid_request', 'اطلاعات خدمت معتبر نیست.', 400)
 
   const current = await env.DB.prepare(
-    `SELECT id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order
      FROM services WHERE id = ?`,
   ).bind(id).first<AdminServiceRow>()
   if (!current) return errorResponse('service_not_found', 'خدمت پیدا نشد.', 404)
@@ -272,11 +288,11 @@ const updateAdminService = async (
 
   await env.DB.batch([
     env.DB.prepare(
-      `UPDATE services SET name = ?, description = ?, duration_minutes = ?,
+      `UPDATE services SET name = ?, description = ?, category = ?, duration_minutes = ?,
         price_amount = ?, price_currency = ?, is_active = ?, sort_order = ?, updated_at = ?
        WHERE id = ?`,
     ).bind(
-      values.name, values.description, values.duration_minutes, values.price_amount,
+      values.name, values.description, values.category, values.duration_minutes, values.price_amount,
       values.price_currency, values.is_active, values.sort_order, new Date().toISOString(), id,
     ),
     writeAudit(env, user, 'service.updated', 'service', id, {
@@ -694,9 +710,12 @@ const issueSession = async (
   env: AdminEnv,
   userId: string,
   username: string,
+  nativeSessionId: string | null = null,
 ): Promise<Response> => {
-  const token = createSessionToken()
-  const tokenHash = await sha256Hex(token)
+  const token = nativeSessionId ? null : createSessionToken()
+  const tokenHash = nativeSessionId
+    ? await hashNativeSessionId(nativeSessionId)
+    : await sha256Hex(token!)
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString()
   await env.DB.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?')
     .bind(new Date().toISOString())
@@ -707,21 +726,26 @@ const issueSession = async (
     .bind(tokenHash, userId, expiresAt)
     .run()
 
-  return json(
-    { ok: true, user: { id: userId, username }, expiresAt },
-    200,
-    { 'set-cookie': sessionCookie(token, SESSION_TTL_SECONDS) },
-  )
+  return nativeSessionId
+    ? json({ ok: true, user: { id: userId, username }, expiresAt, sessionId: nativeSessionId })
+    : json(
+      { ok: true, user: { id: userId, username }, expiresAt },
+      200,
+      { 'set-cookie': sessionCookie(token!, SESSION_TTL_SECONDS) },
+    )
 }
 
 const getAdminSession = async (request: Request, env: AdminEnv): Promise<AdminSessionUser | null> => {
   const now = new Date().toISOString()
   // Reject missing/expired sessions without writing to D1. Stale rows are
   // pruned when a new session is issued, not on unauthenticated API probes.
+  const nativeSessionId = getNativeSessionId(request)
   const token = getSessionCookie(request)
-  if (!token) return null
+  if (!nativeSessionId && !token) return null
 
-  const tokenHash = await sha256Hex(token)
+  const tokenHash = nativeSessionId
+    ? await hashNativeSessionId(nativeSessionId)
+    : await sha256Hex(token!)
   return env.DB.prepare(
     `SELECT users.id, users.username
      FROM admin_sessions AS sessions
@@ -884,6 +908,378 @@ const updateBookingStatus = async (
   return json({ ok: true, status: nextStatus, updatedAt })
 }
 
+
+const validClock = (value: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+
+const normalizeAdminPhone = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const digits = value
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[\s()-]/g, '')
+  const normalized = digits.startsWith('+98') ? '0' + digits.slice(3) : digits
+  return /^09\d{9}$/.test(normalized) ? normalized : null
+}
+
+const readDayIntervals = async (env: AdminEnv, date: string): Promise<ClockInterval[]> => {
+  const exception = await env.DB.prepare(
+    'SELECT id, starts_at, ends_at, is_closed FROM schedule_exceptions WHERE local_date = ? LIMIT 1',
+  ).bind(date).first<{ id: string; starts_at: string | null; ends_at: string | null; is_closed: number }>()
+  if (exception) {
+    if (exception.is_closed === 1) return []
+    const result = await env.DB.prepare(
+      'SELECT starts_at, ends_at FROM schedule_exception_intervals WHERE exception_id = ? ORDER BY position',
+    ).bind(exception.id).all<{ starts_at: string; ends_at: string }>()
+    const intervals = (result.results ?? []).map((row) => ({ start: row.starts_at, end: row.ends_at }))
+    if (intervals.length) return intervals
+    return exception.starts_at && exception.ends_at
+      ? [{ start: exception.starts_at, end: exception.ends_at }]
+      : []
+  }
+
+  const parsed = parseDateKey(date)
+  if (!parsed) return []
+  const weekday = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay()
+  const hours = await env.DB.prepare(
+    'SELECT opens_at, closes_at, is_closed FROM opening_hours WHERE weekday = ? LIMIT 1',
+  ).bind(weekday).first<{ opens_at: string | null; closes_at: string | null; is_closed: number }>()
+  if (!hours || hours.is_closed === 1) return []
+  const result = await env.DB.prepare(
+    'SELECT starts_at, ends_at FROM opening_hour_intervals WHERE weekday = ? ORDER BY position',
+  ).bind(weekday).all<{ starts_at: string; ends_at: string }>()
+  const intervals = (result.results ?? []).map((row) => ({ start: row.starts_at, end: row.ends_at }))
+  if (intervals.length) return intervals
+  return hours.opens_at && hours.closes_at
+    ? [{ start: hours.opens_at, end: hours.closes_at }]
+    : []
+}
+
+const getDaySchedule = async (request: Request, env: AdminEnv) => {
+  const date = new URL(request.url).searchParams.get('date') ?? ''
+  if (!parseDateKey(date)) return errorResponse('invalid_date', 'تاریخ معتبر نیست.', 400)
+  const settings = await readSettings(env)
+  if (settings.timezone === 'unset') return errorResponse('schedule_not_configured', 'ابتدا منطقه زمانی استودیو را تنظیم کنید.', 503)
+  const next = addDays(date, 1)
+  if (!next) return errorResponse('invalid_date', 'تاریخ معتبر نیست.', 400)
+  const start = localDateTimeToUtc(date, '00:00', settings.timezone)
+  const end = localDateTimeToUtc(next, '00:00', settings.timezone)
+  if (!start || !end) return errorResponse('invalid_timezone', 'منطقه زمانی معتبر نیست.', 503)
+
+  const [bookings, blocks] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, starts_at, ends_at, status, service_name_snapshot AS service_name,
+              client_name, client_phone, service_duration_minutes AS duration_minutes
+       FROM bookings WHERE starts_at < ? AND ends_at > ?
+       ORDER BY starts_at ASC`,
+    ).bind(end.toISOString(), start.toISOString()).all<{
+      id: string; starts_at: string; ends_at: string; status: string; service_name: string;
+      client_name: string; client_phone: string; duration_minutes: number;
+    }>(),
+    env.DB.prepare(
+      'SELECT id, starts_at, ends_at, duration_minutes FROM time_blocks WHERE local_date = ? ORDER BY starts_at',
+    ).bind(date).all<{ id: string; starts_at: string; ends_at: string; duration_minutes: number }>(),
+  ])
+
+  const clock = (value: string) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: settings.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(value))
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+    return `${values.hour}:${values.minute}`
+  }
+
+  return json({
+    ok: true,
+    date,
+    workingIntervals: await readDayIntervals(env, date).then((items) =>
+      items.map((item) => ({ startsAt: item.start, endsAt: item.end }))),
+    bookings: (bookings.results ?? []).map((row) => ({
+      id: row.id, time: clock(row.starts_at), endTime: clock(row.ends_at),
+      serviceName: row.service_name, name: row.client_name, phone: row.client_phone,
+      durationMinutes: row.duration_minutes, status: row.status,
+    })),
+    blocks: (blocks.results ?? []).map((row) => ({
+      id: row.id, time: clock(row.starts_at), endTime: clock(row.ends_at),
+      durationMinutes: row.duration_minutes,
+    })),
+  })
+}
+
+const createTimeBlock = async (request: Request, env: AdminEnv, user: AdminSessionUser) => {
+  const input = await readBody(request)
+  if (!input || typeof input.date !== 'string' || !parseDateKey(input.date) ||
+      typeof input.time !== 'string' || !validClock(input.time) ||
+      !Number.isInteger(input.durationMinutes) || Number(input.durationMinutes) < 5 ||
+      Number(input.durationMinutes) > 480) {
+    return errorResponse('invalid_time_block', 'تاریخ، ساعت یا مدت مسدودی معتبر نیست.', 400)
+  }
+
+  const settings = await readSettings(env)
+  if (settings.timezone === 'unset') return errorResponse('schedule_not_configured', 'ابتدا منطقه زمانی استودیو را تنظیم کنید.', 409)
+  const date = input.date
+  const time = input.time
+  const durationMinutes = Number(input.durationMinutes)
+  const startsAt = localDateTimeToUtc(date, time, settings.timezone)
+  if (!startsAt) return errorResponse('invalid_datetime', 'ساعت انتخاب‌شده معتبر نیست.', 400)
+  const endsAt = new Date(startsAt.getTime() + durationMinutes * 60000)
+  if (getLocalDateKey(endsAt, settings.timezone) !== date) {
+    return errorResponse('outside_working_hours', 'مسدودی نمی‌تواند از پایان روز عبور کند.', 409)
+  }
+  const intervals = await readDayIntervals(env, date)
+  const endClock = (() => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: settings.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(endsAt)
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+    return `${values.hour}:${values.minute}`
+  })()
+  if (!intervals.some((interval) => time >= interval.start && endClock <= interval.end)) {
+    return errorResponse('outside_working_hours', 'مسدودی باید کاملاً داخل ساعت کاری سالن باشد.', 409)
+  }
+
+  const conflict = await env.DB.prepare(
+    `SELECT id FROM bookings
+     WHERE status IN ('pending', 'confirmed') AND starts_at < ? AND ends_at > ?
+     UNION ALL
+     SELECT id FROM time_blocks WHERE starts_at < ? AND ends_at > ?
+     LIMIT 1`,
+  ).bind(endsAt.toISOString(), startsAt.toISOString(), endsAt.toISOString(), startsAt.toISOString())
+    .first<{ id: string }>()
+  if (conflict) return errorResponse('time_conflict', 'این بازه با نوبت یا مسدودی دیگری تداخل دارد.', 409)
+
+  const id = crypto.randomUUID()
+  await env.DB.batch([
+    env.DB.prepare(
+      'INSERT INTO time_blocks (id, local_date, starts_at, ends_at, duration_minutes, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+    ).bind(id, date, startsAt.toISOString(), endsAt.toISOString(), durationMinutes, user.id),
+    writeAudit(env, user, 'time_block.created', 'time_block', id, { date, time }),
+  ])
+  return json({ ok: true, id }, 201)
+}
+
+const deleteTimeBlock = async (env: AdminEnv, user: AdminSessionUser, id: string) => {
+  const result = await env.DB.prepare('DELETE FROM time_blocks WHERE id = ? RETURNING id')
+    .bind(id).all<{ id: string }>()
+  if (!result.results?.length) return errorResponse('time_block_not_found', 'مسدودی زمان پیدا نشد.', 404)
+  await writeAudit(env, user, 'time_block.deleted', 'time_block', id, {}).run()
+  return json({ ok: true })
+}
+
+const createManualBooking = async (request: Request, env: AdminEnv, user: AdminSessionUser) => {
+  const input = await readBody(request)
+  const firstName = typeof input?.firstName === 'string' ? input.firstName.trim() : ''
+  const lastName = typeof input?.lastName === 'string' ? input.lastName.trim() : ''
+  const name = `${firstName} ${lastName}`.trim().replace(/\s+/g, ' ')
+  const phone = normalizeAdminPhone(input?.phone)
+  const serviceId = typeof input?.serviceId === 'string' ? input.serviceId.trim() : ''
+  const date = typeof input?.date === 'string' ? input.date.trim() : ''
+  const time = typeof input?.time === 'string' ? input.time.trim() : ''
+  const note = typeof input?.note === 'string' ? input.note.trim().slice(0, 500) : ''
+  if (!input || name.length < 2 || name.length > 80 || !phone || !serviceId ||
+      !parseDateKey(date) || !validClock(time)) {
+    return errorResponse('invalid_manual_booking', 'اطلاعات نوبت تلفنی معتبر نیست.', 400)
+  }
+
+  const service = await env.DB.prepare(
+    'SELECT id, name, duration_minutes FROM services WHERE id = ? AND is_active = 1 LIMIT 1',
+  ).bind(serviceId).first<{ id: string; name: string; duration_minutes: number }>()
+  if (!service) return errorResponse('service_not_found', 'خدمت انتخاب‌شده فعال نیست.', 404)
+  const settings = await readSettings(env)
+  if (settings.timezone === 'unset') return errorResponse('schedule_not_configured', 'ابتدا منطقه زمانی استودیو را تنظیم کنید.', 409)
+
+  const startsAt = localDateTimeToUtc(date, time, settings.timezone)
+  if (!startsAt) return errorResponse('invalid_datetime', 'زمان انتخاب‌شده معتبر نیست.', 400)
+  const duration = service.duration_minutes
+  const endsAt = new Date(startsAt.getTime() + (duration + settings.bufferMinutes) * 60000)
+  if (getLocalDateKey(endsAt, settings.timezone) !== date) {
+    return errorResponse('outside_working_hours', 'نوبت نمی‌تواند از پایان روز عبور کند.', 409)
+  }
+  const endClock = (() => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: settings.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(endsAt)
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
+    return `${values.hour}:${values.minute}`
+  })()
+  const intervals = await readDayIntervals(env, date)
+  if (!intervals.some((interval) => time >= interval.start && endClock <= interval.end)) {
+    return errorResponse('outside_working_hours', 'زمان انتخابی داخل ساعت کاری نیست.', 409)
+  }
+  const conflict = await env.DB.prepare(
+    `SELECT id FROM bookings
+     WHERE status IN ('pending', 'confirmed') AND starts_at < ? AND ends_at > ?
+     UNION ALL
+     SELECT id FROM time_blocks WHERE starts_at < ? AND ends_at > ?
+     LIMIT 1`,
+  ).bind(endsAt.toISOString(), startsAt.toISOString(), endsAt.toISOString(), startsAt.toISOString())
+    .first<{ id: string }>()
+  if (conflict) return errorResponse('time_conflict', 'این زمان قبلاً رزرو یا مسدود شده است.', 409)
+
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const random = crypto.getRandomValues(new Uint8Array(7))
+  const reference = 'SB-' + Array.from(random, (byte) => alphabet[byte % alphabet.length]).join('')
+  const id = crypto.randomUUID()
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO bookings
+       (id, reference_code, service_id, client_name, client_phone, starts_at, ends_at, status,
+        client_note, service_duration_minutes, service_name_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)`,
+    ).bind(id, reference, serviceId, name, phone, startsAt.toISOString(), endsAt.toISOString(), note, duration, service.name),
+    writeAudit(env, user, 'booking.created_manual', 'booking', id, { reference, date, time }),
+  ])
+  await sendOwnerPush(env, {
+    title: 'نوبت جدید: ' + name,
+    body: service.name + ' - ' + date + ' ' + time,
+    tag: 'booking-' + id,
+  })
+  return json({ ok: true, id, reference }, 201)
+}
+
+const deleteAdminBooking = async (env: AdminEnv, user: AdminSessionUser, id: string) => {
+  const result = await env.DB.prepare('DELETE FROM bookings WHERE id = ? RETURNING id')
+    .bind(id).all<{ id: string }>()
+  if (!result.results?.length) return errorResponse('booking_not_found', 'نوبت پیدا نشد.', 404)
+  await writeAudit(env, user, 'booking.deleted', 'booking', id, {}).run()
+  return json({ ok: true })
+}
+
+const getNotificationSettings = async (env: AdminEnv) => {
+  const [settings, subscriptions] = await Promise.all([
+    env.DB.prepare('SELECT email_enabled, firebase_project_id FROM salon_notification_settings WHERE id = 1')
+      .first<{ email_enabled: number; firebase_project_id: string }>(),
+    env.DB.prepare('SELECT COUNT(*) AS count FROM push_subscriptions WHERE is_active = 1')
+      .first<{ count: number }>(),
+  ])
+  return json({
+    ok: true,
+    emailEnabled: settings?.email_enabled === 1,
+    firebaseProjectId: settings?.firebase_project_id ?? '',
+    pushDeviceCount: subscriptions?.count ?? 0,
+    pushReady: Boolean(env.FCM_SERVICE_ACCOUNT_JSON && settings?.firebase_project_id),
+  })
+}
+
+const saveNotificationSettings = async (request: Request, env: AdminEnv, user: AdminSessionUser) => {
+  const input = await readBody(request)
+  if (!input) return errorResponse('invalid_request', 'تنظیمات اعلان معتبر نیست.', 400)
+  if (input.emailEnabled === true) {
+    return errorResponse('email_not_configured', 'ارسال ایمیل در نسخه Cloudflare هنوز پیکربندی نشده است.', 501)
+  }
+  const firebaseProjectId = typeof input.firebaseProjectId === 'string'
+    ? input.firebaseProjectId.trim()
+    : ''
+  if (firebaseProjectId.length > 128 || (firebaseProjectId && !/^[a-z0-9-]+$/.test(firebaseProjectId))) {
+    return errorResponse('invalid_firebase_project', 'شناسه پروژه Firebase معتبر نیست.', 400)
+  }
+  await env.DB.prepare(
+    `INSERT INTO salon_notification_settings (id, email_enabled, firebase_project_id, updated_at)
+     VALUES (1, 0, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET firebase_project_id = excluded.firebase_project_id,
+       updated_at = excluded.updated_at`,
+  ).bind(firebaseProjectId, new Date().toISOString()).run()
+  await writeAudit(env, user, 'notifications.settings_updated', 'settings', 'notifications', {
+    firebaseProjectId, emailEnabled: false,
+  }).run()
+  return getNotificationSettings(env)
+}
+
+const base64Url = (value: Uint8Array): string => {
+  let binary = ''
+  value.forEach((byte) => { binary += String.fromCharCode(byte) })
+  return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')
+}
+
+const encodeBase64UrlText = (value: string): string =>
+  base64Url(new TextEncoder().encode(value))
+
+const fetchFcmAccessToken = async (serviceAccountJson: string): Promise<{ token: string; projectId: string }> => {
+  const account = JSON.parse(serviceAccountJson) as { client_email?: string; private_key?: string; project_id?: string }
+  if (!account.client_email || !account.private_key || !account.project_id) throw new Error('invalid_fcm_service_account')
+  const now = Math.floor(Date.now() / 1000)
+  const unsigned = encodeBase64UrlText(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' +
+    encodeBase64UrlText(JSON.stringify({
+      iss: account.client_email,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    }))
+  const pem = account.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '')
+  const binary = atob(pem)
+  const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  const key = await crypto.subtle.importKey(
+    'pkcs8', keyBytes,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false, ['sign'],
+  )
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned),
+  ))
+  const assertion = unsigned + '.' + base64Url(signature)
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  })
+  if (!response.ok) throw new Error('fcm_oauth_failed')
+  const payload = await response.json() as { access_token?: string }
+  if (!payload.access_token) throw new Error('fcm_access_token_missing')
+  return { token: payload.access_token, projectId: account.project_id }
+}
+
+/** Sends a data-only high-priority message so Android renders it in its own channel. */
+export const sendOwnerPush = async (
+  env: AdminEnv,
+  message: { title: string; body: string; tag?: string },
+): Promise<number> => {
+  if (!env.FCM_SERVICE_ACCOUNT_JSON) return 0
+  try {
+    const [credentials, subscriptions, settings] = await Promise.all([
+      fetchFcmAccessToken(env.FCM_SERVICE_ACCOUNT_JSON),
+      env.DB.prepare('SELECT token FROM push_subscriptions WHERE is_active = 1')
+        .all<{ token: string }>(),
+      env.DB.prepare('SELECT firebase_project_id FROM salon_notification_settings WHERE id = 1')
+        .first<{ firebase_project_id: string }>(),
+    ])
+    if (settings?.firebase_project_id && settings.firebase_project_id !== credentials.projectId) return 0
+    const projectId = credentials.projectId
+    const basePayload = {
+      data: {
+        title: message.title,
+        body: message.body,
+        tag: message.tag ?? 'salon-booking-' + Date.now(),
+        url: 'https://pooya-labs.github.io/salon-booking/?admin=1',
+      },
+      android: { priority: 'HIGH', ttl: '86400s' },
+      webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+    }
+    const results = await Promise.all((subscriptions.results ?? []).map(async (subscription) => {
+      try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer ' + credentials.token,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ message: { token: subscription.token, ...basePayload } }),
+        })
+        return response.ok
+      } catch {
+        // Delivery errors are isolated per device; a saved booking stays saved.
+        return false
+      }
+    }))
+    return results.filter(Boolean).length
+  } catch {
+    // Firebase setup/delivery must never roll back a successful booking.
+    return 0
+  }
+}
+
 const handleBootstrap = async (request: Request, env: AdminEnv) => {
   if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
   if (!env.ADMIN_BOOTSTRAP_TOKEN || !isSecurityReady(env)) {
@@ -910,8 +1306,8 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
   if (!validAdminUsername(username)) {
     return errorResponse('invalid_username', 'نام کاربری باید ۳ تا ۳۲ نویسه و بدون فاصله باشد.', 400)
   }
-  if (password.length < 12 || password.length > 128) {
-    return errorResponse('weak_password', 'گذرواژه باید حداقل ۱۲ و حداکثر ۱۲۸ نویسه داشته باشد.', 400)
+  if (!/^\d{8}$/.test(password)) {
+    return errorResponse('weak_password', 'گذرواژه مدیر باید دقیقاً ۸ رقم باشد.', 400)
   }
 
   const passwordHash = await createPasswordHash(password)
@@ -927,7 +1323,7 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
     return errorResponse('already_initialized', 'حساب مدیر قبلاً ساخته شده است؛ از صفحه ورود استفاده کنید.', 409)
   }
 
-  return issueSession(env, userId, username)
+  return issueSession(env, userId, username, getNativeSessionId(request))
 }
 
 const handleLogin = async (request: Request, env: AdminEnv) => {
@@ -960,7 +1356,7 @@ const handleLogin = async (request: Request, env: AdminEnv) => {
     return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
   }
 
-  return issueSession(env, user.id, user.username)
+  return issueSession(env, user.id, user.username, getNativeSessionId(request))
 }
 
 export const handleAdminRequest = async (request: Request, env: AdminEnv): Promise<Response | null> => {
@@ -991,13 +1387,19 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (url.pathname === '/api/admin/logout') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
       if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      const nativeSessionId = getNativeSessionId(request)
       const token = getSessionCookie(request)
-      if (token) {
+      if (nativeSessionId || token) {
+        const sessionHash = nativeSessionId
+          ? await hashNativeSessionId(nativeSessionId)
+          : await sha256Hex(token!)
         await env.DB.prepare('DELETE FROM admin_sessions WHERE id_hash = ?')
-          .bind(await sha256Hex(token))
+          .bind(sessionHash)
           .run()
       }
-      return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie() })
+      return nativeSessionId
+        ? json({ ok: true })
+        : json({ ok: true }, 200, { 'set-cookie': clearSessionCookie() })
     }
 
     if (url.pathname === '/api/admin/me') {
@@ -1011,8 +1413,70 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (!user) return errorResponse('unauthorized', 'برای ادامه وارد پنل مدیریت شوید.', 401)
 
     if (url.pathname === '/api/admin/bookings') {
+      if (request.method === 'GET') return await getAdminBookings(request, env)
+      if (request.method === 'POST') {
+        if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+        return await createManualBooking(request, env, user)
+      }
+      return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+    }
+
+    const bookingDeleteMatch = /^\/api\/admin\/bookings\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    if (bookingDeleteMatch && request.method === 'DELETE') {
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await deleteAdminBooking(env, user, bookingDeleteMatch[1])
+    }
+
+    if (url.pathname === '/api/admin/day-schedule') {
       if (request.method !== 'GET') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
-      return await getAdminBookings(request, env)
+      return await getDaySchedule(request, env)
+    }
+
+    if (url.pathname === '/api/admin/time-blocks') {
+      if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await createTimeBlock(request, env, user)
+    }
+
+    const timeBlockMatch = /^\/api\/admin\/time-blocks\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    if (timeBlockMatch && request.method === 'DELETE') {
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      return await deleteTimeBlock(env, user, timeBlockMatch[1])
+    }
+
+    if (url.pathname === '/api/admin/notifications') {
+      if (request.method === 'GET') return await getNotificationSettings(env)
+      if (request.method === 'PUT') {
+        if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+        return await saveNotificationSettings(request, env, user)
+      }
+      return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+    }
+
+    if (url.pathname === '/api/admin/push-subscriptions') {
+      if (!['POST', 'DELETE'].includes(request.method)) return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      const input = await readBody(request)
+      const token = typeof input?.token === 'string' ? input.token.trim() : ''
+      if (!token || token.length > 4096) return errorResponse('invalid_token', 'توکن دستگاه معتبر نیست.', 400)
+      if (request.method === 'POST') {
+        await env.DB.prepare(
+          `INSERT INTO push_subscriptions (token, device, is_active, updated_at)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(token) DO UPDATE SET device = excluded.device, is_active = 1, updated_at = excluded.updated_at`,
+        ).bind(token, typeof input?.device === 'string' ? input.device.slice(0, 100) : 'web', new Date().toISOString()).run()
+        return json({ ok: true })
+      }
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE token = ?').bind(token).run()
+      return json({ ok: true })
+    }
+
+    if (url.pathname === '/api/admin/notifications/test') {
+      if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      if (!env.FCM_SERVICE_ACCOUNT_JSON) return errorResponse('push_not_configured', 'کلید سرویس Firebase در تنظیمات Cloudflare ثبت نشده است.', 503)
+      const sent = await sendOwnerPush(env, { title: 'آزمایش اعلان آرایشگاه شایان', body: 'اتصال اعلان Cloudflare و Firebase برقرار است.', tag: 'salon-test-' + Date.now() })
+      if (sent < 1) return errorResponse('push_delivery_failed', 'هیچ دستگاه فعالی اعلان آزمایشی را دریافت نکرد؛ توکن و تنظیمات Firebase را بررسی کنید.', 503)
+      return json({ ok: true, sent })
     }
 
     if (url.pathname === '/api/admin/services') {

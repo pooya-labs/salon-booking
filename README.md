@@ -33,18 +33,20 @@ A booking website and owner dashboard built for Shayan Barber Studio. Customers 
 
 The calendar uses the **Asia/Tehran** timezone. Dates are shown in the Jalali calendar, while the API uses Gregorian dates and 24-hour local times.
 
-## How the live site works
+## Cloudflare migration status
 
-The production version uses four services:
+The Cloudflare-native implementation is staged in [PR #9](https://github.com/pooya-labs/salon-booking/pull/9). It is not the live production backend until that change passes CI, the Cloudflare deployment secret is configured, and the deployment workflow completes.
 
-1. **GitHub Pages** serves the website and owner workspace.
-2. A hidden iframe connects the frontend to the salon's **Google Apps Script** web app.
-3. Apps Script handles booking requests and stores records in a **private Google Spreadsheet** owned by the salon.
-4. **Firebase Cloud Messaging** delivers browser/PWA notifications and native Android push to the manager app.
+The intended runtime keeps the public GitHub Pages URL unchanged:
 
-The Apps Script web app runs under the deploying owner's Google account. Its web app address and the private spreadsheet are part of the live setup; they should not be replaced casually.
+1. **GitHub Pages** continues serving the public booking UI at https://pooya-labs.github.io/salon-booking/.
+2. The browser sends all `/api/*` requests directly to the **Cloudflare Worker** at `https://salon-booking.pooyagame141.workers.dev`.
+3. **Cloudflare D1** stores services, schedules, bookings, manager sessions, manual time blocks and push subscriptions.
+4. **Firebase Cloud Messaging** delivers browser/PWA and native Android push notifications from the Worker.
 
-Cloudflare Workers and D1 are not used by the current production site. Their source and migrations remain in the repository as older recovery material. There is no automatic transfer from D1 to Google Sheets.
+The previous Google Apps Script iframe relay and Google Sheets database are not used by this target runtime. The migration starts with empty Cloudflare business data; no historical spreadsheet or booking records are imported. The timezone remains unset until the manager configures the salon.
+
+The existing `github.io` hostname is owned by GitHub and cannot be transferred into Cloudflare DNS without a custom domain. Therefore, the site URL stays on GitHub Pages while the application backend runs on Cloudflare.
 
 ## Native Android manager
 
@@ -71,9 +73,11 @@ The browser checks used by CI are also available through npm run test:browser an
 
 ## Deployment
 
-A push to main starts the GitHub Pages workflow. The build reads the repository Actions variable SALON_RELAY_URL and the public Firebase web configuration variables. If the relay URL is missing, the published build falls back to demo mode; it must not be used to accept real bookings.
+A push to `main` builds the existing GitHub Pages site, deploys the Cloudflare Worker, applies pending D1 migrations, and then publishes the static frontend. The frontend build uses `VITE_SALON_API_URL` pointing to the existing `salon-booking.pooyagame141.workers.dev` Worker.
 
-The Apps Script project and spreadsheet belong to the salon owner and are managed separately from GitHub. See the deployment guide before creating a new instance or changing the existing one.
+Before deployment, add the GitHub Actions secret `CLOUDFLARE_API_TOKEN` with Workers Scripts Write and D1 Edit permissions for the project account. Configure the Worker secrets `ADMIN_BOOTSTRAP_TOKEN` and `FCM_SERVICE_ACCOUNT_JSON` in the Cloudflare dashboard before first-owner setup and remote push delivery.
+
+The Android manager build uses the same Worker API endpoint. Its Firebase Android configuration remains injected from `ANDROID_GOOGLE_SERVICES_JSON_BASE64`; the app package name and Firebase project registration stay unchanged.
 
 ## Project notes
 

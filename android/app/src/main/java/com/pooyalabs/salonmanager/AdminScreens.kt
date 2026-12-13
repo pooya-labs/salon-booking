@@ -1157,7 +1157,6 @@ private fun ExceptionDialog(onDismiss: () -> Unit, onSave: (String, Boolean, Lis
 
 @Composable
 private fun SettingsScreen(state: AdminUiState, vm: AdminViewModel, hasSavedCredentials: Boolean, onClearSavedCredentials: () -> Unit, themeMode: String, onThemeModeChange: (String) -> Unit) {
-    var email by remember(state.notices) { mutableStateOf(state.notices.emailEnabled) }
     var project by remember(state.notices) { mutableStateOf(state.notices.firebaseProjectId) }
     val context = LocalContext.current
     PageColumn {
@@ -1230,9 +1229,9 @@ private fun SettingsScreen(state: AdminUiState, vm: AdminViewModel, hasSavedCred
         ElevatedCard(shape = RoundedCornerShape(20.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("ترجیحات", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("اعلان ایمیلی", Modifier.weight(1f)); Switch(email, { email = it }) }
+                Text("ارسال ایمیل در نسخه Cloudflare فعلاً غیرفعال است؛ اعلان نوبت‌ها از طریق Firebase Cloud Messaging ارسال می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(project, { project = it }, label = { Text("شناسه پروژه Firebase") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Button(onClick = { vm.saveNotifications(state.notices.copy(emailEnabled = email, firebaseProjectId = project)) }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره ترجیحات") }
+                Button(onClick = { vm.saveNotifications(state.notices.copy(emailEnabled = false, firebaseProjectId = project)) }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره ترجیحات") }
             }
         }
         InfoPanel("حساب مدیر", "ورود با همان حساب پنل فعلی. نشست ورود روی دستگاه به‌صورت رمزگذاری‌شده نگهداری می‌شود.")
