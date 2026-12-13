@@ -182,3 +182,22 @@ The existing v1.2.0 prerelease asset was rebuilt and replaced after the owner re
 - [ ] Owner installs this exact updated APK and verifies startup logo, System / Light / Dark themes, biometric sign-in, calendar interactions and existing FCM notification delivery.
 
 The APK is still a Firebase-configured debug-signed owner-validation build. Production signing and Play Store distribution are not included. The website remains version 1.0.0; Android app version 1.2.0 is tracked separately.
+
+
+## Production security and seven-day retention — 13 December 2026
+
+- [x] Verified PR #9 is merged into main and Cloudflare Worker/D1 are the active website and Android API/data path; Apps Script/Sheets are historical only.
+- [x] Created branch `security-seven-day-retention` from current main.
+- [x] Added indexed D1 retention migration `0014_seven_day_retention.sql`.
+- [x] Added hourly UTC Worker Cron cleanup for bookings after appointment end + 7 days, or cancelled future bookings after cancellation + 7 days; upcoming appointments remain untouched.
+- [x] Added cleanup of expired sessions, login challenges, rate-limit buckets, old audit entries and past time blocks; booking child event/idempotency rows cascade.
+- [x] Reduced manager session lifetime from 30 days to 7 days.
+- [x] Added migration-level retention tests for future/recent booking preservation, cancelled future booking expiry, cascade deletion and transient table cleanup.
+- [x] Updated privacy, threat-model, deployment and project-state documents to reflect active Cloudflare runtime and the retention policy.
+- [ ] Run Linux/Windows CI, TypeScript build and migration tests; inspect failures before merge.
+- [ ] Preview production deletion candidates using aggregate counts only, without selecting customer names, phone numbers or notes.
+- [ ] After CI and preview review, merge/deploy Worker, D1 migration and hourly Cron. Verify Cron registration without reading customer fields.
+- [ ] Verify owner login, anonymous booking/lookup/cancel, Android manager API and push delivery remain functional.
+- [ ] Confirm backup/restore requirements with the owner before describing this as complete erasure.
+
+**Retention limitation:** Cloudflare D1 Free Time Travel is always on for seven days. This implementation deletes data from active D1 after the defined period; D1's provider-managed recovery history may retain earlier versions for up to a further seven days.

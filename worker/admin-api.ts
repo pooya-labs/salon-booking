@@ -94,7 +94,7 @@ interface AdminRequestBody {
   intervals?: unknown
 }
 
-const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 
 interface AdminServiceRow {
   id: string

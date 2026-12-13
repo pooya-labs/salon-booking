@@ -29,3 +29,7 @@ enabled = true
 invocation_logs = true
 persist = true
 head_sampling_rate = 1
+
+[triggers]
+# Run the seven-day retention cleanup hourly (Cron times are UTC).
+crons = ["0 * * * *"]

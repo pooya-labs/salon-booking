@@ -273,3 +273,97 @@ public_attempts = db.execute(
 assert public_attempts == 2
 db.execute("DELETE FROM public_rate_limits WHERE expires_at <= ?", (2700,))
 assert db.execute("SELECT COUNT(*) FROM public_rate_limits").fetchone()[0] == 0
+
+
+# Seven-day retention: preserve upcoming appointments, expire old completed bookings,
+# expire cancelled bookings seven days after cancellation, and cascade their children.
+retention_cutoff = "2026-12-06T00:00:00.000Z"
+insert_booking("retention-old-ended", "SB-RETOLD1", "2026-12-04T10:00:00.000Z", "2026-12-04T10:30:00.000Z", "completed")
+db.execute("UPDATE bookings SET updated_at = ? WHERE id = ?", ("2026-12-04T11:00:00.000Z", "retention-old-ended"))
+insert_booking("retention-old-cancelled-future", "SB-RETCAN1", "2027-01-04T10:00:00.000Z", "2027-01-04T10:30:00.000Z", "cancelled")
+db.execute("UPDATE bookings SET updated_at = ? WHERE id = ?", ("2026-12-04T11:00:00.000Z", "retention-old-cancelled-future"))
+insert_booking("retention-recent-ended", "SB-RETNEW1", "2026-12-10T10:00:00.000Z", "2026-12-10T10:30:00.000Z", "completed")
+insert_booking("retention-upcoming", "SB-RETUP01", "2026-12-20T10:00:00.000Z", "2026-12-20T10:30:00.000Z", "confirmed")
+insert_booking("retention-recent-cancelled", "SB-RETCAN2", "2027-01-05T10:00:00.000Z", "2027-01-05T10:30:00.000Z", "cancelled")
+db.execute("UPDATE bookings SET updated_at = ? WHERE id = ?", ("2026-12-10T11:00:00.000Z", "retention-recent-cancelled"))
+
+# Child records are deleted through the existing ON DELETE CASCADE relationships.
+db.execute(
+    """INSERT INTO booking_idempotency
+       (idempotency_key_hash, request_hash, booking_id, response_json)
+       VALUES (?, ?, ?, ?)""",
+    ("retention-idem-old", "retention-request-old", "retention-old-ended", "{}"),
+)
+db.execute(
+    """INSERT INTO booking_status_events (id, booking_id, previous_status, new_status, created_at)
+       VALUES (?, ?, ?, ?, ?)""",
+    ("retention-event-old", "retention-old-ended", "pending", "completed", "2026-12-04T11:00:00.000Z"),
+)
+
+db.execute(
+    """INSERT INTO time_blocks (id, local_date, starts_at, ends_at, duration_minutes, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)""",
+    ("retention-block-old", "2026-12-04", "2026-12-04T12:00:00.000Z", "2026-12-04T12:30:00.000Z", 30, "admin-test"),
+)
+db.execute(
+    """INSERT INTO time_blocks (id, local_date, starts_at, ends_at, duration_minutes, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)""",
+    ("retention-block-future", "2026-12-20", "2026-12-20T12:00:00.000Z", "2026-12-20T12:30:00.000Z", 30, "admin-test"),
+)
+
+db.execute(
+    "INSERT INTO admin_audit_log (id, actor_user_id, action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ("retention-audit-old", "admin-test", "test.old", "test", "old", "{}", "2026-12-04T11:00:00.000Z"),
+)
+db.execute(
+    "INSERT INTO admin_audit_log (id, actor_user_id, action, entity_type, entity_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ("retention-audit-new", "admin-test", "test.new", "test", "new", "{}", "2026-12-10T11:00:00.000Z"),
+)
+
+db.execute("INSERT INTO admin_sessions (id_hash, admin_user_id, expires_at) VALUES (?, ?, ?)", ("session-expired", "admin-test", "2026-12-04T11:00:00.000Z"))
+db.execute("INSERT INTO admin_sessions (id_hash, admin_user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", ("session-live", "admin-test", "2026-12-20T11:00:00.000Z", "2026-12-04T11:00:00.000Z"))
+db.execute("INSERT INTO admin_login_challenges (challenge_hash, admin_user_id, username_hash, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?)",
+           ("challenge-expired", "admin-test", "user-hash", 1796468400, None))
+db.execute("INSERT INTO admin_login_challenges (challenge_hash, admin_user_id, username_hash, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?)",
+           ("challenge-live", "admin-test", "user-hash", 1797728400, None))
+db.execute("INSERT INTO admin_rate_limits (bucket_hash, window_started_at, attempts, expires_at) VALUES (?, ?, ?, ?)",
+           ("retention-admin-expired", 100, 1, 200))
+db.execute("INSERT INTO admin_rate_limits (bucket_hash, window_started_at, attempts, expires_at) VALUES (?, ?, ?, ?)",
+           ("retention-admin-live", 100, 1, 9999999999))
+db.execute("INSERT INTO public_rate_limits (bucket_hash, window_started_at, attempts, expires_at) VALUES (?, ?, ?, ?)",
+           ("retention-public-expired", 100, 1, 200))
+db.execute("INSERT INTO public_rate_limits (bucket_hash, window_started_at, attempts, expires_at) VALUES (?, ?, ?, ?)",
+           ("retention-public-live", 100, 1, 9999999999))
+
+db.execute(
+    """DELETE FROM bookings
+       WHERE ends_at <= ?
+          OR (status = 'cancelled' AND julianday(updated_at) <= julianday(?))""",
+    (retention_cutoff, retention_cutoff),
+)
+db.execute("DELETE FROM time_blocks WHERE ends_at <= ?", (retention_cutoff,))
+db.execute("DELETE FROM admin_audit_log WHERE julianday(created_at) <= julianday(?)", (retention_cutoff,))
+db.execute("DELETE FROM admin_sessions WHERE expires_at <= ? OR julianday(created_at) <= julianday(?)", (retention_cutoff, retention_cutoff))
+db.execute("DELETE FROM admin_login_challenges WHERE expires_at <= ? OR (consumed_at IS NOT NULL AND consumed_at <= ?)",
+           (1796515200, 1796514900))
+db.execute("DELETE FROM admin_rate_limits WHERE expires_at <= ?", (1796515200,))
+db.execute("DELETE FROM public_rate_limits WHERE expires_at <= ?", (1796515200,))
+
+remaining_bookings = {row[0] for row in db.execute("SELECT id FROM bookings WHERE id LIKE 'retention-%'")}
+assert remaining_bookings == {"retention-recent-ended", "retention-upcoming", "retention-recent-cancelled"}
+assert db.execute("SELECT COUNT(*) FROM booking_idempotency WHERE booking_id = 'retention-old-ended'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM booking_status_events WHERE booking_id = 'retention-old-ended'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM time_blocks WHERE id = 'retention-block-old'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM time_blocks WHERE id = 'retention-block-future'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM admin_audit_log WHERE id = 'retention-audit-old'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM admin_audit_log WHERE id = 'retention-audit-new'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM admin_sessions WHERE id_hash = 'session-expired'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM admin_sessions WHERE id_hash = 'session-live'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM admin_login_challenges WHERE challenge_hash = 'challenge-expired'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM admin_login_challenges WHERE challenge_hash = 'challenge-live'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM admin_rate_limits WHERE bucket_hash = 'retention-admin-expired'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM admin_rate_limits WHERE bucket_hash = 'retention-admin-live'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM public_rate_limits WHERE bucket_hash = 'retention-public-expired'").fetchone()[0] == 0
+assert db.execute("SELECT COUNT(*) FROM public_rate_limits WHERE bucket_hash = 'retention-public-live'").fetchone()[0] == 1
+
+print("PASS: seven-day retention preserves future/recent bookings, removes expired operational records, and cascades child booking records.")
