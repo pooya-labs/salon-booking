@@ -3,6 +3,7 @@ import {
   constantTimeEqual,
   ADMIN_PASSWORD_ITERATIONS,
   parsePasswordHash,
+  upgradePasswordHash,
   verifyPasswordProof,
   createSessionToken,
   getSessionCookie,
@@ -1325,7 +1326,7 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
 
   const username = input.username.trim()
   const parsedHash = parsePasswordHash(input.passwordHash)
-  if (!validAdminUsername(username) || !parsedHash) {
+  if (!validAdminUsername(username) || !parsedHash || parsedHash.format !== 'scram') {
     return errorResponse('invalid_credentials_format', 'اطلاعات حساب مدیر معتبر نیست.', 400)
   }
 
@@ -1369,7 +1370,20 @@ const handleLoginChallenge = async (request: Request, env: AdminEnv) => {
     'SELECT id, username, password_hash, is_active FROM admin_users WHERE username = ? LIMIT 1',
   ).bind(username).first<AdminUser>()
 
-  const parsedHash = user?.is_active === 1 ? parsePasswordHash(user.password_hash) : null
+  let parsedHash = user?.is_active === 1 ? parsePasswordHash(user.password_hash) : null
+  if (user?.is_active === 1 && parsedHash?.format === 'legacy') {
+    const upgradedHash = await upgradePasswordHash(user.password_hash)
+    if (upgradedHash) {
+      // Preserve the owner's existing password while replacing the pass-the-hash
+      // database verifier with a one-way SCRAM-style stored key.
+      await env.DB.prepare(
+        'UPDATE admin_users SET password_hash = ? WHERE id = ? AND password_hash = ?',
+      ).bind(upgradedHash, user.id, user.password_hash).run()
+      parsedHash = parsePasswordHash(upgradedHash)
+    }
+  }
+  if (parsedHash?.format !== 'scram') parsedHash = null
+
   // Return an indistinguishable challenge for unknown, disabled, or malformed
   // accounts so the endpoint does not become an account-enumeration oracle.
   const salt = parsedHash
@@ -1469,10 +1483,10 @@ const handleLogin = async (request: Request, env: AdminEnv) => {
     : null
   const usableUser = user?.is_active === 1 && user.username === username ? user : null
   const parsedHash = usableUser ? parsePasswordHash(usableUser.password_hash) : null
-  const verifier = parsedHash?.derivedKey ?? DUMMY_ADMIN_PROOF_KEY
+  const verifier = parsedHash?.format === 'scram' ? parsedHash.verifier : DUMMY_ADMIN_PROOF_KEY
   const proofMatches = await verifyPasswordProof(verifier, username, challenge, proof)
 
-  if (!usableUser || !parsedHash || !proofMatches) {
+  if (!usableUser || !parsedHash || parsedHash.format !== 'scram' || !proofMatches) {
     return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
   }
 
