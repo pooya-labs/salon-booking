@@ -10,6 +10,7 @@ const vault = read('android/app/src/main/java/com/pooyalabs/salonmanager/Session
 const credentialVault = read('android/app/src/main/java/com/pooyalabs/salonmanager/CredentialVault.kt')
 const mainActivity = read('android/app/src/main/java/com/pooyalabs/salonmanager/MainActivity.kt')
 const vm = read('android/app/src/main/java/com/pooyalabs/salonmanager/AdminViewModel.kt')
+const passwordProof = read('android/app/src/main/java/com/pooyalabs/salonmanager/AdminPasswordProof.kt')
 const screens = read('android/app/src/main/java/com/pooyalabs/salonmanager/AdminScreens.kt')
 const notifications = read('android/app/src/main/java/com/pooyalabs/salonmanager/Notifications.kt')
 const messaging = read('android/app/src/main/java/com/pooyalabs/salonmanager/SalonMessagingService.kt')
@@ -31,6 +32,10 @@ test('Android client calls Cloudflare directly with an opaque native session', (
   assert.ok(!api.includes('relayUrl'))
   assert.match(adminSecurity, /getNativeSessionId/)
   assert.match(backend, /hashNativeSessionId/)
+  assert.ok(vm.includes('/api/admin/login-challenge'))
+  assert.ok(passwordProof.includes('ADMIN_PASSWORD_ITERATIONS = 600_000'))
+  assert.ok(passwordProof.includes('HmacSHA256'))
+  assert.doesNotMatch(vm, /put\("password", password\)/)
 })
 
 test('manager session is encrypted with a non-exportable Android Keystore key', () => {
@@ -115,7 +120,7 @@ test('FCM token is reconciled after reboot with persistent network retries', () 
 
 test('the native manager covers booking, calendar, manual appointments, services, schedule and notifications', () => {
   for (const route of [
-    '/api/admin/login', '/api/admin/bookings', '/api/admin/day-schedule',
+    '/api/admin/login-challenge', '/api/admin/login', '/api/admin/bookings', '/api/admin/day-schedule',
     '/api/admin/time-blocks', '/api/admin/services', '/api/admin/schedule',
     '/api/admin/settings', '/api/admin/schedule/exceptions', '/api/admin/notifications',
     '/api/admin/notifications/test', '/api/admin/push-subscriptions',

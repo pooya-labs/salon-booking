@@ -1,7 +1,10 @@
 import {
   clearSessionCookie,
   constantTimeEqual,
-  createPasswordHash,
+  ADMIN_PASSWORD_ITERATIONS,
+  parsePasswordHash,
+  upgradePasswordHash,
+  verifyPasswordProof,
   createSessionToken,
   getSessionCookie,
   getNativeSessionId,
@@ -11,7 +14,6 @@ import {
   sessionCookie,
   sha256Hex,
   validAdminUsername,
-  verifyPasswordHash,
 } from './admin-security'
 import {
   getLocalDateKey,
@@ -57,6 +59,9 @@ interface BookingRow {
 interface AdminRequestBody {
   username?: unknown
   password?: unknown
+  passwordHash?: unknown
+  challenge?: unknown
+  proof?: unknown
   firstName?: unknown
   lastName?: unknown
   phone?: unknown
@@ -1288,6 +1293,16 @@ export const sendOwnerPush = async (
   }
 }
 
+const ADMIN_LOGIN_CHALLENGE_TTL_SECONDS = 180
+const DUMMY_ADMIN_PROOF_KEY = new Uint8Array(32)
+
+interface AdminLoginChallengeRow {
+  admin_user_id: string | null
+  username_hash: string
+  expires_at: number
+  consumed_at: number | null
+}
+
 const handleBootstrap = async (request: Request, env: AdminEnv) => {
   if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
   if (!env.ADMIN_BOOTSTRAP_TOKEN || !isSecurityReady(env)) {
@@ -1305,26 +1320,22 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
   }
 
   const input = await readBody(request)
-  if (!input || typeof input.username !== 'string' || typeof input.password !== 'string') {
-    return errorResponse('invalid_request', 'نام کاربری و گذرواژه الزامی هستند.', 400)
+  if (!input || typeof input.username !== 'string' || typeof input.passwordHash !== 'string') {
+    return errorResponse('invalid_request', 'نام کاربری و اطلاعات رمزنگاری‌شده معتبر نیست.', 400)
   }
 
   const username = input.username.trim()
-  const password = input.password
-  if (!validAdminUsername(username)) {
-    return errorResponse('invalid_username', 'نام کاربری باید ۳ تا ۳۲ نویسه و بدون فاصله باشد.', 400)
-  }
-  if (!/^\d{8}$/.test(password)) {
-    return errorResponse('weak_password', 'گذرواژه مدیر باید دقیقاً ۸ رقم باشد.', 400)
+  const parsedHash = parsePasswordHash(input.passwordHash)
+  if (!validAdminUsername(username) || !parsedHash || parsedHash.format !== 'scram') {
+    return errorResponse('invalid_credentials_format', 'اطلاعات حساب مدیر معتبر نیست.', 400)
   }
 
-  const passwordHash = await createPasswordHash(password)
   const userId = crypto.randomUUID()
   const inserted = await env.DB.prepare(
     `INSERT INTO admin_users (id, username, password_hash, is_active)
      SELECT ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM admin_users)`,
   )
-    .bind(userId, username, passwordHash)
+    .bind(userId, username, input.passwordHash)
     .run()
 
   if ((inserted.meta.changes ?? 0) !== 1) {
@@ -1334,37 +1345,152 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
   return issueSession(env, userId, username, getNativeSessionId(request))
 }
 
-const handleLogin = async (request: Request, env: AdminEnv) => {
+const handleLoginChallenge = async (request: Request, env: AdminEnv) => {
   if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
-  if (!isSecurityReady(env)) {
+  if (!isSecurityReady(env) || !env.SESSION_SECRET) {
     return errorResponse('admin_security_not_configured', 'تنظیمات امنیتی مدیر هنوز آماده نیست.', 503)
   }
 
-  const rate = await rateLimit(env, request, 'login', 8, 900)
+  const rate = await rateLimit(env, request, 'login-challenge', 8, 900)
+  if (!rate.allowed) {
+    return errorResponse('rate_limited', 'تعداد درخواست‌های ورود بیش از حد مجاز است. کمی بعد دوباره امتحان کنید.', 429, { 'retry-after': String(rate.retryAfter) })
+  }
+
+  const input = await readBody(request)
+  if (!input || typeof input.username !== 'string') {
+    return errorResponse('invalid_request', 'نام کاربری معتبر نیست.', 400)
+  }
+
+  const username = input.username.trim()
+  if (!validAdminUsername(username)) {
+    return errorResponse('invalid_request', 'نام کاربری معتبر نیست.', 400)
+  }
+
+  const user = await env.DB.prepare(
+    'SELECT id, username, password_hash, is_active FROM admin_users WHERE username = ? LIMIT 1',
+  ).bind(username).first<AdminUser>()
+
+  let parsedHash = user?.is_active === 1 ? parsePasswordHash(user.password_hash) : null
+  if (user?.is_active === 1 && parsedHash?.format === 'legacy') {
+    const upgradedHash = await upgradePasswordHash(user.password_hash)
+    if (upgradedHash) {
+      // Preserve the owner's existing password while replacing the pass-the-hash
+      // database verifier with a one-way SCRAM-style stored key.
+      await env.DB.prepare(
+        'UPDATE admin_users SET password_hash = ? WHERE id = ? AND password_hash = ?',
+      ).bind(upgradedHash, user.id, user.password_hash).run()
+      parsedHash = parsePasswordHash(upgradedHash)
+    }
+  }
+  if (parsedHash?.format !== 'scram') parsedHash = null
+
+  // Return an indistinguishable challenge for unknown, disabled, or malformed
+  // accounts so the endpoint does not become an account-enumeration oracle.
+  const salt = parsedHash
+    ? parsedHash.saltHex
+    : (await hmacHex(env.SESSION_SECRET, `admin-login-dummy-salt:${username}`)).slice(0, 32)
+
+  const challenge = createSessionToken()
+  const now = Math.floor(Date.now() / 1000)
+  await env.DB.prepare(
+    'DELETE FROM admin_login_challenges WHERE expires_at <= ? OR (consumed_at IS NOT NULL AND consumed_at <= ?)',
+  ).bind(now, now - 300).run()
+
+  const usernameHash = await hmacHex(env.SESSION_SECRET, `admin-login-username:${username}`)
+  await env.DB.prepare(
+    `INSERT INTO admin_login_challenges
+       (challenge_hash, admin_user_id, username_hash, expires_at, consumed_at)
+     VALUES (?, ?, ?, ?, NULL)`,
+  ).bind(
+    await sha256Hex(challenge),
+    parsedHash ? user!.id : null,
+    usernameHash,
+    now + ADMIN_LOGIN_CHALLENGE_TTL_SECONDS,
+  ).run()
+
+  return json({
+    ok: true,
+    challenge,
+    salt,
+    iterations: parsedHash?.iterations ?? ADMIN_PASSWORD_ITERATIONS,
+  })
+}
+
+const handleLogin = async (request: Request, env: AdminEnv) => {
+  if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+  if (!isSecurityReady(env) || !env.SESSION_SECRET) {
+    return errorResponse('admin_security_not_configured', 'تنظیمات امنیتی مدیر هنوز آماده نیست.', 503)
+  }
+
+  const rate = await rateLimit(env, request, 'login-proof', 12, 900)
   if (!rate.allowed) {
     return errorResponse('rate_limited', 'تلاش‌های ورود بیش از حد مجاز است. کمی بعد دوباره امتحان کنید.', 429, { 'retry-after': String(rate.retryAfter) })
   }
 
   const input = await readBody(request)
-  if (!input || typeof input.username !== 'string' || typeof input.password !== 'string') {
-    return errorResponse('invalid_request', 'نام کاربری و گذرواژه الزامی هستند.', 400)
-  }
-
-  const username = input.username.trim()
-  const password = input.password.slice(0, 128)
-  const user = await env.DB.prepare(
-    'SELECT id, username, password_hash, is_active FROM admin_users WHERE username = ? LIMIT 1',
-  )
-    .bind(username)
-    .first<AdminUser>()
-
-  const dummyHash = 'pbkdf2-sha256$600000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000'
-  const passwordMatches = await verifyPasswordHash(password, user?.password_hash ?? dummyHash)
-  if (!user || user.is_active !== 1 || !passwordMatches) {
+  if (
+    !input ||
+    typeof input.username !== 'string' ||
+    typeof input.challenge !== 'string' ||
+    typeof input.proof !== 'string'
+  ) {
     return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
   }
 
-  return issueSession(env, user.id, user.username, getNativeSessionId(request))
+  const username = input.username.trim()
+  const challenge = input.challenge
+  const proof = input.proof
+  if (
+    !validAdminUsername(username) ||
+    !/^[0-9a-f]{64}$/i.test(challenge) ||
+    !/^[0-9a-f]{64}$/i.test(proof)
+  ) {
+    return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
+  }
+
+  const challengeHash = await sha256Hex(challenge)
+  const storedChallenge = await env.DB.prepare(
+    `SELECT admin_user_id, username_hash, expires_at, consumed_at
+     FROM admin_login_challenges
+     WHERE challenge_hash = ? LIMIT 1`,
+  ).bind(challengeHash).first<AdminLoginChallengeRow>()
+
+  const expectedUsernameHash = await hmacHex(env.SESSION_SECRET, `admin-login-username:${username}`)
+  const now = Math.floor(Date.now() / 1000)
+  if (
+    !storedChallenge ||
+    storedChallenge.expires_at <= now ||
+    storedChallenge.consumed_at !== null ||
+    !constantTimeEqual(storedChallenge.username_hash, expectedUsernameHash)
+  ) {
+    return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
+  }
+
+  // Consume the nonce atomically before verifying the proof: even simultaneous
+  // replays can create at most one authenticated session.
+  const consumed = await env.DB.prepare(
+    `UPDATE admin_login_challenges SET consumed_at = ?
+     WHERE challenge_hash = ? AND consumed_at IS NULL AND expires_at > ?`,
+  ).bind(now, challengeHash, now).run()
+  if ((consumed.meta.changes ?? 0) !== 1) {
+    return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
+  }
+
+  const user = storedChallenge.admin_user_id
+    ? await env.DB.prepare(
+      'SELECT id, username, password_hash, is_active FROM admin_users WHERE id = ? LIMIT 1',
+    ).bind(storedChallenge.admin_user_id).first<AdminUser>()
+    : null
+  const usableUser = user?.is_active === 1 && user.username === username ? user : null
+  const parsedHash = usableUser ? parsePasswordHash(usableUser.password_hash) : null
+  const verifier = parsedHash?.format === 'scram' ? parsedHash.verifier : DUMMY_ADMIN_PROOF_KEY
+  const proofMatches = await verifyPasswordProof(verifier, username, challenge, proof)
+
+  if (!usableUser || !parsedHash || parsedHash.format !== 'scram' || !proofMatches) {
+    return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
+  }
+
+  return issueSession(env, usableUser.id, usableUser.username, getNativeSessionId(request))
 }
 
 export const handleAdminRequest = async (request: Request, env: AdminEnv): Promise<Response | null> => {
@@ -1385,6 +1511,11 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (url.pathname === '/api/admin/bootstrap') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
       return await handleBootstrap(request, env)
+    }
+
+    if (url.pathname === '/api/admin/login-challenge') {
+      if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
+      return await handleLoginChallenge(request, env)
     }
 
     if (url.pathname === '/api/admin/login') {

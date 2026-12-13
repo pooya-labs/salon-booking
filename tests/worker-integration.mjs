@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +14,31 @@ const configPath = join(root, `.wrangler.integration-${runId}.toml`)
 const persistPath = join(tempDirectory, '.wrangler', 'state')
 const sessionSecret = 'local-worker-integration-secret-'.padEnd(64, 'x')
 const baseHeaders = { 'cf-connecting-ip': '203.0.113.42' }
+const adminPassword = '48273915'
+const adminPasswordHash = (() => {
+  const salt = randomBytes(16)
+  const saltedPassword = pbkdf2Sync(adminPassword, salt, 600_000, 32, 'sha256')
+  const clientKey = createHmac('sha256', saltedPassword).update('Client Key').digest()
+  const storedKey = createHash('sha256').update(clientKey).digest()
+  return 'pbkdf2-scram-sha256$600000$' + salt.toString('hex') + '$' + storedKey.toString('hex')
+})()
+
+const createLegacyAdminPasswordHash = (password) => {
+  const salt = randomBytes(16)
+  const derivedKey = pbkdf2Sync(password, salt, 600_000, 32, 'sha256')
+  return 'pbkdf2-sha256$600000$' + salt.toString('hex') + '$' + derivedKey.toString('hex')
+}
+
+const createAdminProof = (password, username, challenge) => {
+  const salt = Buffer.from(challenge.salt, 'hex')
+  const saltedPassword = pbkdf2Sync(password, salt, challenge.iterations, 32, 'sha256')
+  const clientKey = createHmac('sha256', saltedPassword).update('Client Key').digest()
+  const storedKey = createHash('sha256').update(clientKey).digest()
+  const signature = createHmac('sha256', storedKey)
+    .update(`salon-admin-login-v1:${username}:${challenge.challenge}`)
+    .digest()
+  return Buffer.from(clientKey.map((value, index) => value ^ signature[index])).toString('hex')
+}
 let workerProcess
 let workerLogs = ''
 
@@ -99,6 +125,23 @@ const request = (baseUrl, path, options = {}) => {
     ...options,
     headers,
     signal: options.signal ?? AbortSignal.timeout(15_000),
+  })
+}
+
+const loginWithChallenge = async (baseUrl, username, password, headers = {}) => {
+  const challenge = await expectJson(await request(baseUrl, '/api/admin/login-challenge', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ username }),
+  }), 200, 'admin login challenge')
+  assert.match(challenge.challenge, /^[0-9a-f]{64}$/i)
+  assert.match(challenge.salt, /^[0-9a-f]{32}$/i)
+  assert.equal(challenge.iterations, 600_000)
+  const proof = createAdminProof(password, username, challenge)
+  return request(baseUrl, '/api/admin/login', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ username, challenge: challenge.challenge, proof }),
   })
 }
 
@@ -305,21 +348,21 @@ try {
   const blockedBootstrap = await expectJson(await request(baseUrl, '/api/admin/bootstrap', {
     method: 'POST',
     headers: { origin: 'https://attacker.invalid', 'x-admin-bootstrap-token': bootstrapToken },
-    body: JSON.stringify({ username: 'integration-owner', password: 'Local-only-test-password!2026' }),
+    body: JSON.stringify({ username: 'integration-owner', passwordHash: adminPasswordHash }),
   }), 403, 'cross-origin admin bootstrap')
   assert.equal(blockedBootstrap.error, 'forbidden_origin')
 
   const rejectedBootstrap = await expectJson(await request(baseUrl, '/api/admin/bootstrap', {
     method: 'POST',
     headers: { origin, 'x-admin-bootstrap-token': 'wrong-bootstrap-token' },
-    body: JSON.stringify({ username: 'integration-owner', password: 'Local-only-test-password!2026' }),
+    body: JSON.stringify({ username: 'integration-owner', passwordHash: adminPasswordHash }),
   }), 401, 'invalid admin bootstrap token')
   assert.equal(rejectedBootstrap.error, 'invalid_bootstrap_token')
 
   const bootstrapResponse = await request(baseUrl, '/api/admin/bootstrap', {
     method: 'POST',
     headers: { origin, 'x-admin-bootstrap-token': bootstrapToken },
-    body: JSON.stringify({ username: 'integration-owner', password: 'Local-only-test-password!2026' }),
+    body: JSON.stringify({ username: 'integration-owner', passwordHash: adminPasswordHash }),
   })
   const bootstrapped = await expectJson(bootstrapResponse, 200, 'first owner bootstrap')
   assert.equal(bootstrapped.user.username, 'integration-owner')
@@ -337,6 +380,43 @@ try {
 
   const anonymousAdmin = await expectJson(await request(baseUrl, '/api/admin/services'), 401, 'anonymous admin services')
   assert.equal(anonymousAdmin.error, 'unauthorized')
+
+  const legacyPasswordHash = createLegacyAdminPasswordHash(adminPassword)
+  await runWrangler([
+    'd1', 'execute', 'salon-booking', '--local', '--persist-to', persistPath,
+    '--config', configPath, '--command',
+    `UPDATE admin_users SET password_hash = '${legacyPasswordHash}' WHERE username = 'integration-owner'`,
+  ])
+
+  const singleUseChallenge = await expectJson(await request(baseUrl, '/api/admin/login-challenge', {
+    method: 'POST',
+    headers: { origin },
+    body: JSON.stringify({ username: 'integration-owner' }),
+  }), 200, 'single-use login challenge')
+  const legacyUpgradeCheck = await runWrangler([
+    'd1', 'execute', 'salon-booking', '--local', '--persist-to', persistPath,
+    '--config', configPath, '--command',
+    "SELECT CASE WHEN password_hash LIKE 'pbkdf2-scram-sha256$%' THEN 'SCRAM_UPGRADED' ELSE 'NOT_UPGRADED' END AS result FROM admin_users WHERE username = 'integration-owner'",
+  ])
+  assert.match(legacyUpgradeCheck.stdout, /SCRAM_UPGRADED/)
+  const singleUseProof = createAdminProof(adminPassword, 'integration-owner', singleUseChallenge)
+  const singleUseBody = JSON.stringify({
+    username: 'integration-owner',
+    challenge: singleUseChallenge.challenge,
+    proof: singleUseProof,
+  })
+  const singleUseLogin = await expectJson(await request(baseUrl, '/api/admin/login', {
+    method: 'POST',
+    headers: { origin },
+    body: singleUseBody,
+  }), 200, 'valid one-time login proof')
+  assert.equal(singleUseLogin.user.username, 'integration-owner')
+  const replayedLogin = await expectJson(await request(baseUrl, '/api/admin/login', {
+    method: 'POST',
+    headers: { origin },
+    body: singleUseBody,
+  }), 401, 'replayed login proof')
+  assert.equal(replayedLogin.error, 'invalid_credentials')
 
   const expiredSessionHash = 'expired-session-integration-hash'
   await runWrangler([
@@ -356,11 +436,7 @@ try {
   assert.match(expiredSessionAfterProbe.stdout, /EXPIRED_SESSION_REMAINS/,
     'unauthenticated admin probes must not write to the sessions table')
 
-  const renewedLoginResponse = await request(baseUrl, '/api/admin/login', {
-    method: 'POST',
-    headers: { origin },
-    body: JSON.stringify({ username: 'integration-owner', password: 'Local-only-test-password!2026' }),
-  })
+  const renewedLoginResponse = await loginWithChallenge(baseUrl, 'integration-owner', adminPassword, { origin })
   const renewedLogin = await expectJson(renewedLoginResponse, 200, 'successful login prunes expired sessions')
   assert.equal(renewedLogin.user.username, 'integration-owner')
   const renewedCookie = renewedLoginResponse.headers.get('set-cookie') ?? ''
@@ -827,11 +903,7 @@ try {
   }), 401, 'revoked owner session')
   assert.equal(revokedSession.error, 'unauthorized')
 
-  const loginResponse = await request(baseUrl, '/api/admin/login', {
-    method: 'POST',
-    headers: { origin },
-    body: JSON.stringify({ username: 'integration-owner', password: 'Local-only-test-password!2026' }),
-  })
+  const loginResponse = await loginWithChallenge(baseUrl, 'integration-owner', adminPassword, { origin })
   const loggedIn = await expectJson(loginResponse, 200, 'owner login')
   assert.equal(loggedIn.user.username, 'integration-owner')
   const loginCookie = (loginResponse.headers.get('set-cookie') ?? '').split(';', 1)[0]
