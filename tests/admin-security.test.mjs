@@ -39,7 +39,7 @@ test('legacy PBKDF2 verifiers upgrade to SCRAM stored keys and validate client p
   assert.ok(parsed)
   assert.equal(parsed.format, 'scram')
   assert.equal(parsed.saltHex, salt.toString('hex'))
-  assert.equal(parsed.verifier.toString(), storedKey.toString())
+  assert.deepEqual(Buffer.from(parsed.verifier), storedKey)
   assert.equal(await verifyPasswordProof(parsed.verifier, username, challenge, proof), true)
   assert.equal(await verifyPasswordProof(parsed.verifier, username, challenge, '0'.repeat(64)), false)
   assert.equal(await verifyPasswordProof(parsed.verifier, 'other-user', challenge, proof), false)
