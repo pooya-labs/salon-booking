@@ -39,7 +39,7 @@ const defaultSalonServices: Service[] = [
   { id: 'srv-vip-04', name: 'پکیج VIP آرایشگاه شایان', detail: 'اصلاح کامل مو و ریش، فیشیال، شستشو و استایل نهایی به همراه پذیرایی VIP', category: 'پکیج', duration: 90, price: '۹۵۰,۰۰۰ تومان' },
 ]
 
-const DEMO_MODE = import.meta.env.MODE !== 'production' && !import.meta.env.VITE_SALON_RELAY_URL
+const DEMO_MODE = import.meta.env.MODE !== 'production' && !import.meta.env.VITE_SALON_API_URL
 
 const getInitialServices = (): Service[] => {
   if (DEMO_MODE) return demoServices
