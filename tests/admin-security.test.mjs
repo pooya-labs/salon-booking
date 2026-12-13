@@ -1,28 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import {
   clearSessionCookie,
   constantTimeEqual,
-  createPasswordHash,
+  parsePasswordHash,
+  verifyPasswordProof,
   createSessionToken,
   getSessionCookie,
   isSameOriginRequest,
   sessionCookie,
   sha256Hex,
-  verifyPasswordHash,
   validAdminUsername,
 } from '../worker/admin-security.ts'
 
-test('password hashes are salted and verify without storing plaintext', async () => {
-  const password = 'A-long-owner-password-2026!'
-  const hash = await createPasswordHash(password)
-  assert.match(hash, /^pbkdf2-sha256\$600000\$/)
-  assert.notEqual(hash.includes(password), true)
-  assert.equal(await verifyPasswordHash(password, hash), true)
-  assert.equal(await verifyPasswordHash('a-different-password', hash), false)
-  assert.equal(await verifyPasswordHash(password, 'not-a-valid-hash'), false)
-})
+test('stored 600k PBKDF2 verifiers validate one-time HMAC proofs without Worker-side derivation', async () => {
+  const password = '48273915'
+  const salt = randomBytes(16)
+  const derivedKey = pbkdf2Sync(password, salt, 600_000, 32, 'sha256')
+  const hash = `pbkdf2-sha256$600000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
+  const challenge = 'ab'.repeat(32)
+  const username = 'shayan'
+  const proof = createHmac('sha256', derivedKey)
+    .update(`salon-admin-login-v1:${username}:${challenge}`)
+    .digest('hex')
 
+  const parsed = parsePasswordHash(hash)
+  assert.ok(parsed)
+  assert.equal(parsed.iterations, 600_000)
+  assert.equal(parsed.saltHex, salt.toString('hex'))
+  assert.equal(await verifyPasswordProof(parsed.derivedKey, username, challenge, proof), true)
+  assert.equal(await verifyPasswordProof(parsed.derivedKey, username, challenge, '0'.repeat(64)), false)
+  assert.equal(await verifyPasswordProof(parsed.derivedKey, 'other-user', challenge, proof), false)
+  assert.equal(parsePasswordHash('not-a-valid-hash'), null)
+  assert.equal(parsePasswordHash(hash.replace('$600000$', '$100000$')), null)
+})
 test('session tokens are unpredictable-looking, 256-bit hex values', () => {
   const first = createSessionToken()
   const second = createSessionToken()
