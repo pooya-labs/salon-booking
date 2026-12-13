@@ -14,18 +14,21 @@ const screens = read('android/app/src/main/java/com/pooyalabs/salonmanager/Admin
 const notifications = read('android/app/src/main/java/com/pooyalabs/salonmanager/Notifications.kt')
 const messaging = read('android/app/src/main/java/com/pooyalabs/salonmanager/SalonMessagingService.kt')
 const pushSync = read('android/app/src/main/java/com/pooyalabs/salonmanager/PushTokenSync.kt')
-const backend = read('relay/Code.gs')
+const backend = read('worker/admin-api.ts')
+const worker = read('worker/index.ts')
+const adminSecurity = read('worker/admin-security.ts')
 
-test('Android client uses the existing Apps Script proxy and validates owner sessions', () => {
+test('Android client calls Cloudflare directly with an opaque native session', () => {
   assert.match(manifest, /android:label="Shayan Barber Studio"/)
   assert.match(mainActivity, /ورود امن Shayan Barber Studio/)
-  assert.match(manifest, /android\.permission\.INTERNET/)
-  assert.match(api, /\.post\(envelope\.toString\(\)\.toRequestBody/)
-  assert.match(api, /\.put\("path", path\)/)
-  assert.match(api, /\.put\("sessionId", sessionId\)/)
-  assert.match(backend, /function doPost\(e\)[\s\S]*?proxyRequest\(request\)/)
-  assert.match(backend, /function proxyRequest\(input\)[\s\S]*?sessionId = String\(input\.sessionId \|\| ''\)/)
-  assert.match(backend, /if \(path\.indexOf\('\/api\/admin\/'\) === 0\) return dispatchAdmin_/)
+  assert.match(manifest, /android\\.permission\\.INTERNET/)
+  assert.match(appGradle, /buildConfigField\\("String", "API_BASE_URL"/)
+  assert.match(api, /BuildConfig\\.API_BASE_URL/)
+  assert.match(api, /X-Salon-Session-Id/)
+  assert.match(api, /apiBaseUrl\\.trimEnd/)
+  assert.doesNotMatch(api, /google\\.script\\.com|proxy envelope|relayUrl/i)
+  assert.match(adminSecurity, /getNativeSessionId/)
+  assert.match(backend, /hashNativeSessionId/)
 })
 
 test('manager session is encrypted with a non-exportable Android Keystore key', () => {
