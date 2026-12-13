@@ -219,7 +219,7 @@ export function AdminApp({ demoMode }: { demoMode: boolean }) {
       let response: Response
 
       if (isBootstrap) {
-        if (!/^\\d{8}$/.test(password)) {
+        if (!/^[0-9]{8}$/.test(password)) {
           throw new Error('گذرواژه مدیر باید دقیقاً ۸ رقم باشد.')
         }
         const passwordHash = await createPasswordHash(password)
