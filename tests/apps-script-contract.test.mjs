@@ -37,6 +37,8 @@ test('Worker implements the public booking endpoints', () => {
   assert.ok(worker.includes('manageToken: managementToken'))
   assert.ok(worker.includes('reference: booking.reference'))
   assert.match(worker, /ok: true,\\s+reference,\\s+manageToken: managementToken/)
+  assert.ok(read('src/App.tsx').includes("'Idempotency-Key': attemptKey"))
+  assert.ok(read('src/App.tsx').includes("new Uint8Array(32)"))
 })
 
 test('Worker implements all native manager and dashboard endpoints', () => {
