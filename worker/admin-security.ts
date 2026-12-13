@@ -1,7 +1,5 @@
-import { pbkdf2 } from 'node:crypto'
-
 const textEncoder = new TextEncoder()
-const PASSWORD_ITERATIONS = 600_000
+export const ADMIN_PASSWORD_ITERATIONS = 600_000
 
 const toHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -15,42 +13,60 @@ const fromHex = (value: string): Uint8Array | null => {
   return bytes
 }
 
-const derivePassword = (password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> =>
-  new Promise((resolve, reject) => {
-    // WebCrypto in Workers rejects PBKDF2 iteration counts above 100,000.
-    // node:crypto is supported under this Worker's nodejs_compat flag and
-    // preserves compatibility with the existing 600,000-round password hashes.
-    pbkdf2(password, salt, iterations, 32, 'sha256', (error, derived) => {
-      if (error) {
-        reject(error)
-        return
-      }
-      resolve(new Uint8Array(derived))
-    })
-  })
-
-export const createPasswordHash = async (password: string): Promise<string> => {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const derived = await derivePassword(password, salt, PASSWORD_ITERATIONS)
-  return `pbkdf2-sha256$${PASSWORD_ITERATIONS}$${toHex(salt)}$${toHex(derived)}`
+export interface ParsedPasswordHash {
+  iterations: number
+  saltHex: string
+  derivedKey: Uint8Array
 }
 
-export const verifyPasswordHash = async (password: string, encoded: string): Promise<boolean> => {
+/**
+ * Parse the existing PBKDF2-SHA256 storage format without deriving a password
+ * inside Workers. Cloudflare caps PBKDF2 at 100,000 rounds in its runtime,
+ * while owner passwords intentionally use 600,000 rounds on trusted clients.
+ */
+export const parsePasswordHash = (encoded: string): ParsedPasswordHash | null => {
+  if (typeof encoded !== 'string' || encoded.length > 256) return null
   const [algorithm, iterationText, saltText, hashText, extra] = encoded.split('$')
-  if (extra !== undefined || algorithm !== 'pbkdf2-sha256' || Number(iterationText) !== PASSWORD_ITERATIONS) {
+  if (
+    extra !== undefined ||
+    algorithm !== 'pbkdf2-sha256' ||
+    Number(iterationText) !== ADMIN_PASSWORD_ITERATIONS
+  ) return null
+
+  const salt = fromHex(saltText)
+  const derivedKey = fromHex(hashText)
+  if (!salt || salt.length !== 16 || !derivedKey || derivedKey.length !== 32) return null
+
+  return { iterations: ADMIN_PASSWORD_ITERATIONS, saltHex: saltText.toLowerCase(), derivedKey }
+}
+
+/**
+ * Validate a one-time challenge proof using the stored PBKDF2 verifier.
+ * The derived key is never returned to the browser or written back to D1.
+ */
+export const verifyPasswordProof = async (
+  derivedKey: Uint8Array,
+  username: string,
+  challenge: string,
+  proof: string,
+): Promise<boolean> => {
+  if (derivedKey.length !== 32 || !/^[0-9a-f]{64}$/i.test(challenge) || !/^[0-9a-f]{64}$/i.test(proof)) {
     return false
   }
 
-  const salt = fromHex(saltText)
-  const expected = fromHex(hashText)
-  if (!salt || salt.length !== 16 || !expected || expected.length !== 32) return false
-
-  const actual = await derivePassword(password, salt, PASSWORD_ITERATIONS)
-  let difference = 0
-  for (let index = 0; index < expected.length; index += 1) {
-    difference |= expected[index] ^ actual[index]
-  }
-  return difference === 0
+  const key = await crypto.subtle.importKey(
+    'raw',
+    derivedKey,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const signature = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    textEncoder.encode(`salon-admin-login-v1:${username}:${challenge}`),
+  )
+  return constantTimeEqual(toHex(new Uint8Array(signature)), proof)
 }
 
 export const sha256Hex = async (value: string): Promise<string> => {
