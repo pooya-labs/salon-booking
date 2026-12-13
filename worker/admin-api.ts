@@ -1220,14 +1220,17 @@ const fetchFcmAccessToken = async (serviceAccountJson: string): Promise<{ token:
 export const sendOwnerPush = async (
   env: AdminEnv,
   message: { title: string; body: string; tag?: string },
-): Promise<void> => {
-  if (!env.FCM_SERVICE_ACCOUNT_JSON) return
+): Promise<number> => {
+  if (!env.FCM_SERVICE_ACCOUNT_JSON) return 0
   try {
-    const [credentials, subscriptions] = await Promise.all([
+    const [credentials, subscriptions, settings] = await Promise.all([
       fetchFcmAccessToken(env.FCM_SERVICE_ACCOUNT_JSON),
       env.DB.prepare('SELECT token FROM push_subscriptions WHERE is_active = 1')
         .all<{ token: string }>(),
+      env.DB.prepare('SELECT firebase_project_id FROM salon_notification_settings WHERE id = 1')
+        .first<{ firebase_project_id: string }>(),
     ])
+    if (settings?.firebase_project_id && settings.firebase_project_id !== credentials.projectId) return 0
     const projectId = credentials.projectId
     const basePayload = {
       data: {
@@ -1239,9 +1242,9 @@ export const sendOwnerPush = async (
       android: { priority: 'HIGH', ttl: '86400s' },
       webpush: { headers: { Urgency: 'high', TTL: '86400' } },
     }
-    await Promise.all((subscriptions.results ?? []).map(async (subscription) => {
+    const results = await Promise.all((subscriptions.results ?? []).map(async (subscription) => {
       try {
-        await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
           method: 'POST',
           headers: {
             authorization: 'Bearer ' + credentials.token,
@@ -1249,12 +1252,16 @@ export const sendOwnerPush = async (
           },
           body: JSON.stringify({ message: { token: subscription.token, ...basePayload } }),
         })
+        return response.ok
       } catch {
         // Delivery errors are isolated per device; a saved booking stays saved.
+        return false
       }
     }))
+    return results.filter(Boolean).length
   } catch {
     // Firebase setup/delivery must never roll back a successful booking.
+    return 0
   }
 }
 
@@ -1452,8 +1459,9 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (url.pathname === '/api/admin/notifications/test') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
       if (!env.FCM_SERVICE_ACCOUNT_JSON) return errorResponse('push_not_configured', 'کلید سرویس Firebase در تنظیمات Cloudflare ثبت نشده است.', 503)
-      await sendOwnerPush(env, { title: 'آزمایش اعلان آرایشگاه شایان', body: 'اتصال اعلان Cloudflare و Firebase برقرار است.', tag: 'salon-test-' + Date.now() })
-      return json({ ok: true })
+      const sent = await sendOwnerPush(env, { title: 'آزمایش اعلان آرایشگاه شایان', body: 'اتصال اعلان Cloudflare و Firebase برقرار است.', tag: 'salon-test-' + Date.now() })
+      if (sent < 1) return errorResponse('push_delivery_failed', 'هیچ دستگاه فعالی اعلان آزمایشی را دریافت نکرد؛ توکن و تنظیمات Firebase را بررسی کنید.', 503)
+      return json({ ok: true, sent })
     }
 
     if (url.pathname === '/api/admin/services') {
