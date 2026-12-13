@@ -12,3 +12,6 @@ CREATE INDEX IF NOT EXISTS idx_time_blocks_ends_at
 
 CREATE INDEX IF NOT EXISTS idx_admin_audit_log_created_at
   ON admin_audit_log(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_created_at
+  ON admin_sessions(created_at);
