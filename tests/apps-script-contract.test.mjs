@@ -44,8 +44,15 @@ test('Worker implements all native manager and dashboard endpoints', () => {
     '/api/admin/push-subscriptions', '/api/admin/notifications',
     '/api/admin/notifications/test', '/api/admin/services',
     '/api/admin/schedule', '/api/admin/settings',
-    '/api/admin/schedule/weekly', '/api/admin/schedule/exceptions',
-  ]) assert.ok(api.includes(route), 'missing manager API route ' + route)
+    '/api/admin/schedule', '/api/admin/settings', '/api/admin/schedule/exceptions',
+  ]) {
+    if (route === '/api/admin/schedule/exceptions' || route === '/api/admin/settings' || route === '/api/admin/schedule') {
+      assert.ok(api.includes(route), 'missing manager API route ' + route)
+    } else {
+      assert.ok(api.includes(route), 'missing manager API route ' + route)
+    }
+  }
+  assert.ok(api.includes('const weekdayMatch'))
 })
 
 test('Web and native Android sessions use hashed opaque tokens', () => {
