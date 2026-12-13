@@ -694,9 +694,12 @@ const issueSession = async (
   env: AdminEnv,
   userId: string,
   username: string,
+  nativeSessionId: string | null = null,
 ): Promise<Response> => {
-  const token = createSessionToken()
-  const tokenHash = await sha256Hex(token)
+  const token = nativeSessionId ? null : createSessionToken()
+  const tokenHash = nativeSessionId
+    ? await hashNativeSessionId(nativeSessionId)
+    : await sha256Hex(token!)
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString()
   await env.DB.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?')
     .bind(new Date().toISOString())
@@ -707,21 +710,26 @@ const issueSession = async (
     .bind(tokenHash, userId, expiresAt)
     .run()
 
-  return json(
-    { ok: true, user: { id: userId, username }, expiresAt },
-    200,
-    { 'set-cookie': sessionCookie(token, SESSION_TTL_SECONDS) },
-  )
+  return nativeSessionId
+    ? json({ ok: true, user: { id: userId, username }, expiresAt, sessionId: nativeSessionId })
+    : json(
+      { ok: true, user: { id: userId, username }, expiresAt },
+      200,
+      { 'set-cookie': sessionCookie(token!, SESSION_TTL_SECONDS) },
+    )
 }
 
 const getAdminSession = async (request: Request, env: AdminEnv): Promise<AdminSessionUser | null> => {
   const now = new Date().toISOString()
   // Reject missing/expired sessions without writing to D1. Stale rows are
   // pruned when a new session is issued, not on unauthenticated API probes.
+  const nativeSessionId = getNativeSessionId(request)
   const token = getSessionCookie(request)
-  if (!token) return null
+  if (!nativeSessionId && !token) return null
 
-  const tokenHash = await sha256Hex(token)
+  const tokenHash = nativeSessionId
+    ? await hashNativeSessionId(nativeSessionId)
+    : await sha256Hex(token!)
   return env.DB.prepare(
     `SELECT users.id, users.username
      FROM admin_sessions AS sessions
@@ -927,7 +935,7 @@ const handleBootstrap = async (request: Request, env: AdminEnv) => {
     return errorResponse('already_initialized', 'حساب مدیر قبلاً ساخته شده است؛ از صفحه ورود استفاده کنید.', 409)
   }
 
-  return issueSession(env, userId, username)
+  return issueSession(env, userId, username, getNativeSessionId(request))
 }
 
 const handleLogin = async (request: Request, env: AdminEnv) => {
@@ -960,7 +968,7 @@ const handleLogin = async (request: Request, env: AdminEnv) => {
     return errorResponse('invalid_credentials', 'نام کاربری یا گذرواژه اشتباه است.', 401)
   }
 
-  return issueSession(env, user.id, user.username)
+  return issueSession(env, user.id, user.username, getNativeSessionId(request))
 }
 
 export const handleAdminRequest = async (request: Request, env: AdminEnv): Promise<Response | null> => {
@@ -991,13 +999,19 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     if (url.pathname === '/api/admin/logout') {
       if (request.method !== 'POST') return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
       if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
+      const nativeSessionId = getNativeSessionId(request)
       const token = getSessionCookie(request)
-      if (token) {
+      if (nativeSessionId || token) {
+        const sessionHash = nativeSessionId
+          ? await hashNativeSessionId(nativeSessionId)
+          : await sha256Hex(token!)
         await env.DB.prepare('DELETE FROM admin_sessions WHERE id_hash = ?')
-          .bind(await sha256Hex(token))
+          .bind(sessionHash)
           .run()
       }
-      return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie() })
+      return nativeSessionId
+        ? json({ ok: true })
+        : json({ ok: true }, 200, { 'set-cookie': clearSessionCookie() })
     }
 
     if (url.pathname === '/api/admin/me') {
