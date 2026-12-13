@@ -18,7 +18,7 @@ const adminPassword = '48273915'
 const adminPasswordHash = (() => {
   const salt = randomBytes(16)
   const derivedKey = pbkdf2Sync(adminPassword, salt, 600_000, 32, 'sha256')
-  return `pbkdf2-sha256$600000${salt.toString('hex')}${derivedKey.toString('hex')}`
+  return `pbkdf2-sha256$600000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
 })()
 
 const createAdminProof = (password, username, challenge) => {
@@ -369,6 +369,30 @@ try {
 
   const anonymousAdmin = await expectJson(await request(baseUrl, '/api/admin/services'), 401, 'anonymous admin services')
   assert.equal(anonymousAdmin.error, 'unauthorized')
+
+  const singleUseChallenge = await expectJson(await request(baseUrl, '/api/admin/login-challenge', {
+    method: 'POST',
+    headers: { origin },
+    body: JSON.stringify({ username: 'integration-owner' }),
+  }), 200, 'single-use login challenge')
+  const singleUseProof = createAdminProof(adminPassword, 'integration-owner', singleUseChallenge)
+  const singleUseBody = JSON.stringify({
+    username: 'integration-owner',
+    challenge: singleUseChallenge.challenge,
+    proof: singleUseProof,
+  })
+  const singleUseLogin = await expectJson(await request(baseUrl, '/api/admin/login', {
+    method: 'POST',
+    headers: { origin },
+    body: singleUseBody,
+  }), 200, 'valid one-time login proof')
+  assert.equal(singleUseLogin.user.username, 'integration-owner')
+  const replayedLogin = await expectJson(await request(baseUrl, '/api/admin/login', {
+    method: 'POST',
+    headers: { origin },
+    body: singleUseBody,
+  }), 401, 'replayed login proof')
+  assert.equal(replayedLogin.error, 'invalid_credentials')
 
   const expiredSessionHash = 'expired-session-integration-hash'
   await runWrangler([
