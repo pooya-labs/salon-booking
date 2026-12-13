@@ -113,7 +113,9 @@ export const clearSessionCookie = (): string =>
 
 export const isSameOriginRequest = (request: Request): boolean => {
   const origin = request.headers.get('origin')
-  if (!origin) return false
+  // Native Android clients do not send a browser Origin header; their opaque
+  // session ID is unguessable and is validated against the server-side hash.
+  if (!origin) return Boolean(getNativeSessionId(request))
 
   try {
     const sourceOrigin = new URL(origin).origin
