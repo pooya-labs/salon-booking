@@ -20,13 +20,13 @@ const adminPasswordHash = (() => {
   const saltedPassword = pbkdf2Sync(adminPassword, salt, 600_000, 32, 'sha256')
   const clientKey = createHmac('sha256', saltedPassword).update('Client Key').digest()
   const storedKey = createHash('sha256').update(clientKey).digest()
-  return `pbkdf2-scram-sha256$600000${salt.toString('hex')}${storedKey.toString('hex')}`
+  return 'pbkdf2-scram-sha256$600000$' + salt.toString('hex') + '$' + storedKey.toString('hex')
 })()
 
 const createLegacyAdminPasswordHash = (password) => {
   const salt = randomBytes(16)
   const derivedKey = pbkdf2Sync(password, salt, 600_000, 32, 'sha256')
-  return `pbkdf2-sha256$600000${salt.toString('hex')}${derivedKey.toString('hex')}`
+  return 'pbkdf2-sha256$600000$' + salt.toString('hex') + '$' + derivedKey.toString('hex')
 }
 
 const createAdminProof = (password, username, challenge) => {
