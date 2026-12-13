@@ -1,82 +1,72 @@
 # Security and privacy notes
 
 **Application:** Shayan Barber Booking 1.0.0  
-**Last reviewed:** 8 November 2026  
-**Scope:** repository and documented production design
+**Last reviewed:** 13 December 2026  
+**Scope:** current GitHub Pages, Cloudflare Worker, D1 and native Android manager implementation
 
-This document records the main trust boundaries, safeguards and remaining operational risks in the current implementation. It is not a penetration test, an independent security audit, legal advice or a guarantee that every deployment is configured safely.
+This document describes source-level controls and known operational risks. It is not an independent penetration test, a legal opinion or a guarantee that every account and deployment is configured safely.
 
-## Production boundaries
+## Production trust boundaries
 
-The live system has four main parts:
+1. GitHub Pages serves the public customer site and owner workspace.
+2. The browser calls the public Cloudflare Worker API at `salon-booking.pooyagame141.workers.dev`.
+3. The Worker validates public booking requests and authenticates owner routes.
+4. Cloudflare D1 stores appointments, customer booking credentials (hashes), manager sessions (hashes), audit/security records and operational configuration.
+5. Firebase Cloud Messaging delivers manager push notifications using a Cloudflare Worker secret.
+6. The native Android manager calls the same Worker API.
 
-1. The customer's browser loads the static frontend from GitHub Pages.
-2. A hidden iframe connects the frontend to the salon's Google Apps Script Web App.
-3. Apps Script executes as the deploying owner and accesses the private Google Spreadsheet.
-4. Firebase Cloud Messaging sends push notifications to registered manager devices. Email alerts use Apps Script MailApp only when enabled.
+The previous Apps Script iframe relay and Google Sheets database are not in the active request path after PR #9 was merged on 13 December 2026. GitHub Pages remains public because customers need to book without signing in.
 
-The Apps Script web app address is publicly reachable so customers can book without signing in. The script runs with the deploying owner's permissions, so the backend must keep private spreadsheet operations behind the correct owner and customer authorization checks.
+## Information requiring protection
 
-GitHub Pages does not store booking records. Cloudflare Worker and D1 files in this repository are legacy material and are not in the active request path.
+- Customer name, phone number and optional note.
+- Appointment details and booking reference.
+- Hashed one-time customer-management credentials.
+- Manager password verifier, opaque session hashes and login challenges.
+- Push subscription tokens and service-account credentials.
+- Owner audit history and request-rate metadata.
 
-## Information handled by the system
+Customer name, phone, note and booking details are stored as fields in D1. The application protects access through the Worker authorization and validation layer; it does not currently implement per-field application-level encryption for these salon fields. D1's provider-managed backup/Time Travel behavior also applies. Do not claim that these fields are end-to-end encrypted.
 
-The application needs a limited amount of information to operate appointments:
+## Implemented safeguards
 
-- Customer name and phone number, plus an optional booking note.
-- Service, date, time, duration, reference and booking status.
-- A one-time customer management credential. The backend stores its hash rather than the plaintext value.
-- Owner account data and hashed session identifiers.
-- Registered manager push-device details.
-- Audit entries for owner actions and booking changes.
+- Manager authentication uses one-time challenge/proof flow. PBKDF2 derivation is performed by the trusted browser/native client; the Worker verifies the SCRAM-style HMAC proof.
+- Stored manager password values are verifiers, not plaintext passwords. The server does not perform the expensive PBKDF2 derivation during login.
+- Login challenges are one-time, hashed at rest and short-lived. Replays are rejected.
+- Browser cookies are HttpOnly, Secure and SameSite=Strict; native sessions use opaque random identifiers. Only SHA-256 hashes of session identifiers are stored.
+- Manager sessions are limited to seven days.
+- Owner routes require a live active manager session, except the limited first-owner bootstrap route.
+- The browser origin is restricted to the existing GitHub Pages origin; CORS does not grant arbitrary origins.
+- Same-origin checks and native opaque-session checks protect state-changing routes.
+- HMAC-keyed IP rate-limit buckets protect admin and public API scopes; raw IP addresses are not stored in the rate-limit table.
+- Customer lookup/cancel requires the booking reference and the one-time customer management credential; the stored credential is hashed.
+- D1 constraints, overlap triggers, idempotency and transactional writes prevent duplicate/overlapping bookings.
+- Security headers include CSP, HSTS on HTTPS, no-sniff, frame denial, no-referrer and a restrictive Permissions-Policy.
+- Secrets are supplied through Worker secret bindings and GitHub Actions secrets, not committed to source.
 
-The private spreadsheet belongs to the Google account that runs the Apps Script project. Keep its sharing permissions restricted to the people who operate the salon.
+## Seven-day retention
 
-## Safeguards in the current design
+An hourly UTC Cron Trigger purges eligible records from active D1: bookings seven days after appointment end (or seven days after cancellation for cancelled future appointments), old time blocks, audit entries, expired sessions, expired/consumed login challenges and expired rate limits. Foreign-key cascades remove related booking status events and idempotency rows. Upcoming appointments and operational configuration are preserved.
 
-- The public API returns only the service and availability information needed for booking.
-- Customer lookup and cancellation require both the booking reference and the one-time management credential.
-- The customer-facing lookup response does not expose the customer's phone number or name.
-- Owner routes require a valid owner session, apart from the limited first-owner setup flow.
-- Owner sessions have a rolling 30-day lifetime. The stored session identifier is hashed, and signing out revokes the current session.
-- First-owner setup and notification-recipient configuration are intended to be run from the owner's Apps Script editor, not through the public site.
-- Booking availability is checked again when a request is submitted. The script lock protects the final availability check and write from overlapping requests.
-- Booking requests include an idempotency key so a retry of the same attempt does not create a second reservation.
-- Notification delivery is separate from saving the booking. A failed notification does not undo an appointment that has already been stored.
-- The application does not automatically delete old bookings. This avoids silently applying a retention period that the salon owner has not approved.
+D1 Free Time Travel is always enabled for seven days. A deleted D1 row may remain recoverable from provider-managed history for up to a further seven days. The retention job controls the live database; it cannot erase that provider recovery history immediately. A restore may also reintroduce records that were previously deleted.
 
-## Operational requirements
-
-The security of the live service also depends on the Google and Firebase accounts used to run it.
-
-- Keep the Apps Script project and its spreadsheet under an account controlled by the salon owner.
-- Use a strong, unique Google account password and enable the account's available multi-factor protection.
-- Do not share the spreadsheet publicly.
-- Keep the one-time owner-bootstrap token private and use it only for the initial owner setup.
-- Store the Apps Script web app address and public Firebase web configuration in the correct GitHub Actions variables. Never put private credentials or customer data in source code.
-- Review Apps Script executions when the backend reports errors.
-- Limit access to GitHub repository settings and Firebase project administration.
-- Do not paste customer records, spreadsheet exports, session tokens or push credentials into issues, commits or screenshots.
-
-## Remaining risks
-
-The following work has not been completed or formally approved:
+## Remaining risks and limitations
 
 | Area | Current position |
 |---|---|
 | Independent penetration test | Not performed |
-| Production backup restore and rollback exercise | Not recorded |
-| Booking-data retention periods | Awaiting the salon owner's decision |
-| Privacy contact and applicable legal notice | Require owner review |
-| Google account recovery and access review | Managed outside this repository |
-| Physical-device and screen-reader certification | Not claimed; automated browser checks are narrower |
+| Per-field application-level encryption of customer booking data | Not implemented; customer fields are protected by authenticated Worker access and provider-managed storage controls, not end-to-end encryption |
+| D1 Time Travel history | Seven-day restore window on Free; may retain deleted versions beyond active-database purge |
+| Cloudflare Free quota exhaustion | D1 operations can fail until reset; scheduled cleanup may be delayed |
+| Legal retention and privacy notice | Salon owner must confirm applicable jurisdiction and required records |
+| Account security, MFA, secret rotation and collaborator access | Must be reviewed in the Cloudflare/Firebase/GitHub account consoles |
+| Production restore drill | Not yet recorded |
+| Physical Android acceptance | Must be completed on the owner's installed device |
 
-The public Apps Script endpoint is necessary for anonymous booking, but it also means the backend is an important security boundary. Changes to authorization, validation, spreadsheet access or Apps Script scopes deserve careful review.
+The public booking API must remain publicly reachable. Security relies on strict public-input validation, rate limiting, limited public responses and strong authorization around owner-only data.
 
 ## Verification
 
-The repository includes unit tests, Apps Script contract tests, local migration checks and browser tests for the customer and owner flows. GitHub Actions runs linting, builds, migration checks, responsive browser checks and automated accessibility scans.
+The repository includes unit, migration, authentication, browser, owner-dashboard and Android source-contract checks. These are regression tests, not a substitute for an independent security assessment, review of Cloudflare account access or a verified backup/restore exercise.
 
-These tests are useful regression checks. They do not replace a production security assessment, a review of Google account permissions or a verified backup-restore exercise.
-
-For operational data handling, see docs/PRIVACY-OPERATIONS.md. For the active runtime and its API, see docs/API.md.
+For data lifecycle details, see [Privacy and data operations](./PRIVACY-OPERATIONS.md). For production deployment, see [Deployment](./DEPLOYMENT.md).
