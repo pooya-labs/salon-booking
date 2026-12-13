@@ -1,3 +1,5 @@
+import { pbkdf2 } from 'node:crypto'
+
 const textEncoder = new TextEncoder()
 const PASSWORD_ITERATIONS = 600_000
 
@@ -13,21 +15,19 @@ const fromHex = (value: string): Uint8Array | null => {
   return bytes
 }
 
-const derivePassword = async (password: string, salt: Uint8Array, iterations: number) => {
-  const material = await crypto.subtle.importKey(
-    'raw',
-    textEncoder.encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  )
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
-    material,
-    256,
-  )
-  return new Uint8Array(bits)
-}
+const derivePassword = (password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> =>
+  new Promise((resolve, reject) => {
+    // WebCrypto in Workers rejects PBKDF2 iteration counts above 100,000.
+    // node:crypto is supported under this Worker's nodejs_compat flag and
+    // preserves compatibility with the existing 600,000-round password hashes.
+    pbkdf2(password, salt, iterations, 32, 'sha256', (error, derived) => {
+      if (error) {
+        reject(error)
+        return
+      }
+      resolve(new Uint8Array(derived))
+    })
+  })
 
 export const createPasswordHash = async (password: string): Promise<string> => {
   const salt = crypto.getRandomValues(new Uint8Array(16))
