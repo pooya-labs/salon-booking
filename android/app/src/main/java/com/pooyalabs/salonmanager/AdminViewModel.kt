@@ -72,7 +72,27 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val session = vault.newSessionId()
-                    val response = api.post(session, "/api/admin/login", JSONObject().put("username", username.trim()).put("password", password))
+                    val authUsername = username.trim()
+                    val challenge = api.post(
+                        session,
+                        "/api/admin/login-challenge",
+                        JSONObject().put("username", authUsername)
+                    )
+                    val proof = AdminPasswordProof.createLoginProof(
+                        password = password,
+                        username = authUsername,
+                        challenge = challenge.getString("challenge"),
+                        saltHex = challenge.getString("salt"),
+                        iterations = challenge.getInt("iterations")
+                    )
+                    val response = api.post(
+                        session,
+                        "/api/admin/login",
+                        JSONObject()
+                            .put("username", authUsername)
+                            .put("challenge", challenge.getString("challenge"))
+                            .put("proof", proof)
+                    )
                     vault.saveSessionId(session)
                     response
                 }
