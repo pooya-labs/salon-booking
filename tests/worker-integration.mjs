@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,16 +17,27 @@ const baseHeaders = { 'cf-connecting-ip': '203.0.113.42' }
 const adminPassword = '48273915'
 const adminPasswordHash = (() => {
   const salt = randomBytes(16)
-  const derivedKey = pbkdf2Sync(adminPassword, salt, 600_000, 32, 'sha256')
-  return `pbkdf2-sha256$600000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
+  const saltedPassword = pbkdf2Sync(adminPassword, salt, 600_000, 32, 'sha256')
+  const clientKey = createHmac('sha256', saltedPassword).update('Client Key').digest()
+  const storedKey = createHash('sha256').update(clientKey).digest()
+  return `pbkdf2-scram-sha256$600000${salt.toString('hex')}${storedKey.toString('hex')}`
 })()
+
+const createLegacyAdminPasswordHash = (password) => {
+  const salt = randomBytes(16)
+  const derivedKey = pbkdf2Sync(password, salt, 600_000, 32, 'sha256')
+  return `pbkdf2-sha256$600000${salt.toString('hex')}${derivedKey.toString('hex')}`
+}
 
 const createAdminProof = (password, username, challenge) => {
   const salt = Buffer.from(challenge.salt, 'hex')
-  const derivedKey = pbkdf2Sync(password, salt, challenge.iterations, 32, 'sha256')
-  return createHmac('sha256', derivedKey)
+  const saltedPassword = pbkdf2Sync(password, salt, challenge.iterations, 32, 'sha256')
+  const clientKey = createHmac('sha256', saltedPassword).update('Client Key').digest()
+  const storedKey = createHash('sha256').update(clientKey).digest()
+  const signature = createHmac('sha256', storedKey)
     .update(`salon-admin-login-v1:${username}:${challenge.challenge}`)
-    .digest('hex')
+    .digest()
+  return Buffer.from(clientKey.map((value, index) => value ^ signature[index])).toString('hex')
 }
 let workerProcess
 let workerLogs = ''
@@ -370,11 +381,24 @@ try {
   const anonymousAdmin = await expectJson(await request(baseUrl, '/api/admin/services'), 401, 'anonymous admin services')
   assert.equal(anonymousAdmin.error, 'unauthorized')
 
+  const legacyPasswordHash = createLegacyAdminPasswordHash(adminPassword)
+  await runWrangler([
+    'd1', 'execute', 'salon-booking', '--local', '--persist-to', persistPath,
+    '--config', configPath, '--command',
+    `UPDATE admin_users SET password_hash = '${legacyPasswordHash}' WHERE username = 'integration-owner'`,
+  ])
+
   const singleUseChallenge = await expectJson(await request(baseUrl, '/api/admin/login-challenge', {
     method: 'POST',
     headers: { origin },
     body: JSON.stringify({ username: 'integration-owner' }),
   }), 200, 'single-use login challenge')
+  const legacyUpgradeCheck = await runWrangler([
+    'd1', 'execute', 'salon-booking', '--local', '--persist-to', persistPath,
+    '--config', configPath, '--command',
+    "SELECT CASE WHEN password_hash LIKE 'pbkdf2-scram-sha256$%' THEN 'SCRAM_UPGRADED' ELSE 'NOT_UPGRADED' END AS result FROM admin_users WHERE username = 'integration-owner'",
+  ])
+  assert.match(legacyUpgradeCheck.stdout, /SCRAM_UPGRADED/)
   const singleUseProof = createAdminProof(adminPassword, 'integration-owner', singleUseChallenge)
   const singleUseBody = JSON.stringify({
     username: 'integration-owner',
