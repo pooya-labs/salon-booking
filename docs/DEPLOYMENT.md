@@ -24,7 +24,7 @@ The deployment workflow uses the GitHub Actions secret `CLOUDFLARE_API_TOKEN` wi
 Worker secrets are configured in Cloudflare Dashboard → Workers & Pages → `salon-booking` → Settings → Variables and Secrets:
 
 - `SESSION_SECRET`: long random secret; preserve existing production value.
-- `ADMIN_BOOTSTRAP_TOKEN`: one-time first-owner setup secret; remove after bootstrap is complete.
+- `ADMIN_BOOTSTRAP_TOKEN`: first-owner-only bootstrap secret. The live admin account is already initialized, so this secret has been removed from the production Worker. Do not re-add it for routine operation.
 - `FCM_SERVICE_ACCOUNT_JSON`: Firebase service-account JSON for FCM HTTP v1.
 
 Never put secrets, D1 exports or customer records in GitHub or chat. Do not rotate `SESSION_SECRET` casually: existing session HMAC/rate-limit context may be invalidated.
@@ -70,3 +70,11 @@ Set `VITE_SALON_API_URL=https://salon-booking.pooyagame141.workers.dev` only whe
 ## Rollback
 
 A Worker version rollback restores code, not D1 data. If a scheduled retention job has deleted records, rolling back code does not restore those rows. D1 Time Travel may restore a prior state during its seven-day recovery window, but restoring an old database state can also reintroduce records deleted after that point. Review the intended restore point and export/backup requirements before restoring production.
+
+
+## Bootstrap-secret removal — 13 December 2026
+
+- Read-only D1 aggregate check confirmed one active manager account exists.
+- Deleted the no-longer-needed `ADMIN_BOOTSTRAP_TOKEN` secret binding from the live Worker.
+- Re-read the secret binding list: `ADMIN_BOOTSTRAP_TOKEN` is absent; `SESSION_SECRET` and `FCM_SERVICE_ACCOUNT_JSON` remain configured. Secret values were not requested or read.
+- The bootstrap route remains fail-closed and returns unavailable while the secret is absent; existing manager login/session flows are unaffected.
