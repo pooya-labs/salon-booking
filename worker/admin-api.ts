@@ -13,7 +13,6 @@ import {
   sessionCookie,
   sha256Hex,
   validAdminUsername,
-  verifyPasswordHash,
 } from './admin-security'
 import {
   getLocalDateKey,
