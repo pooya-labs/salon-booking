@@ -6,7 +6,11 @@ on:
     paths:
       - "android/**"
       - "relay/Code.gs"
+      - "worker/**"
+      - "migrations/**"
+      - "wrangler.toml"
       - "tests/android-source-contract.test.mjs"
+      - "tests/apps-script-contract.test.mjs"
       - ".github/workflows/android-app.yml"
   push:
     branches: [main]
