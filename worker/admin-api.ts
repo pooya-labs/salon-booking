@@ -4,6 +4,8 @@ import {
   createPasswordHash,
   createSessionToken,
   getSessionCookie,
+  getNativeSessionId,
+  hashNativeSessionId,
   hmacHex,
   isSameOriginRequest,
   sessionCookie,
