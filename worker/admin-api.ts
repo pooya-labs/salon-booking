@@ -683,7 +683,7 @@ const rateLimit = async (
     .run()
 
   const key = await hmacHex(env.SESSION_SECRET, `${scope}:${ip}`)
-  const result = await env.DB.prepare(
+  await env.DB.prepare(
     `INSERT INTO admin_rate_limits (bucket_hash, window_started_at, attempts, expires_at)
      VALUES (?, ?, 1, ?)
      ON CONFLICT(bucket_hash) DO UPDATE SET
@@ -693,10 +693,18 @@ const rateLimit = async (
          ELSE 1
        END,
        window_started_at = excluded.window_started_at,
-       expires_at = excluded.expires_at
-     RETURNING attempts`,
+       expires_at = excluded.expires_at`,
   )
     .bind(key, windowStart, windowStart + windowSeconds * 2)
+    .run()
+
+  // Use a separate SELECT rather than DML RETURNING. This is compatible with
+  // D1's remote result handling and avoids treating a successful UPSERT as a
+  // failed login-rate check when no RETURNING row is exposed by the driver.
+  const result = await env.DB.prepare(
+    'SELECT attempts FROM admin_rate_limits WHERE bucket_hash = ? LIMIT 1',
+  )
+    .bind(key)
     .first<{ attempts: number }>()
 
   if (!result) throw new Error('rate_limit_unavailable')
@@ -1536,7 +1544,13 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
     }
 
     return errorResponse('not_found', 'این مسیر پیدا نشد.', 404)
-  } catch {
+  } catch (error) {
+    // Record a path and sanitized error message for Cloudflare Observability.
+    // Never log credentials, request bodies, tokens, or session identifiers.
+    console.error('admin_request_failed', {
+      path: url.pathname,
+      error: error instanceof Error ? error.message : 'unknown_error',
+    })
     return errorResponse('admin_service_unavailable', 'سرویس مدیریت در حال حاضر در دسترس نیست.', 503)
   }
 }

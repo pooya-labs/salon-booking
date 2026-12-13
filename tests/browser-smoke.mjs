@@ -89,7 +89,7 @@ try {
   assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, 'homepage must expose one primary heading')
   assert.ok((await page.locator('h1').innerText()).includes('استایل ساخته می‌شود'), 'current Shayan hero content should render')
   assert.ok(await page.locator('.service-grid .service-card').count() >= 1, 'service cards should render in the demo build')
-  assert.ok((await page.locator('.contact-strip').innerText()).includes('تهران'), 'contact section should render the current studio address')
+  assert.ok((await page.locator('.contact-strip').innerText()).includes('نامجو'), 'contact section should render the restored studio address')
   assert.ok(await page.locator('.site-footer').isVisible(), 'public footer should render')
   console.log('[browser] current homepage, RTL document, services, contact and footer passed')
 
