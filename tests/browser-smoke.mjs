@@ -83,14 +83,14 @@ try {
   page.on('requestfailed', request => failedRequests.push(request.url() + ' :: ' + (request.failure()?.errorText ?? 'unknown')))
 
   await page.goto(homeUrl, { waitUntil: 'networkidle' })
-  await page.locator('.navbar').waitFor({ state: 'visible' })
+  await page.locator('.site-header').waitFor({ state: 'visible' })
   assert.equal(await page.locator('html').getAttribute('lang'), 'fa', 'document language must be Persian')
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl', 'document direction must be RTL')
   assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, 'homepage must expose one primary heading')
-  assert.ok((await page.locator('h1').innerText()).includes('استایل شما'), 'current Shayan hero content should render')
-  assert.ok(await page.locator('.services-grid .service-card').count() >= 1, 'service cards should render in the demo build')
-  assert.ok((await page.locator('.contact-section').innerText()).includes('تهران'), 'contact section should render the current studio address')
-  assert.ok(await page.locator('.footer').isVisible(), 'public footer should render')
+  assert.ok((await page.locator('h1').innerText()).includes('استایل ساخته می‌شود'), 'current Shayan hero content should render')
+  assert.ok(await page.locator('.service-grid .service-card').count() >= 1, 'service cards should render in the demo build')
+  assert.ok((await page.locator('.contact-strip').innerText()).includes('تهران'), 'contact section should render the current studio address')
+  assert.ok(await page.locator('.site-footer').isVisible(), 'public footer should render')
   console.log('[browser] current homepage, RTL document, services, contact and footer passed')
 
   const desktopShot = page.screenshot({ path: resolve(visualArtifacts, 'desktop-homepage.png'), fullPage: true })
@@ -112,19 +112,19 @@ try {
   const navToggle = page.locator('.menu-toggle')
   if (await navToggle.isVisible()) {
     await navToggle.click()
-    assert.ok(await page.locator('.nav-links').evaluate(element => element.classList.contains('open')),
+    assert.ok(await page.locator('.main-nav').evaluate(element => element.classList.contains('is-open')),
       'mobile navigation should open when the menu control is activated')
     await navToggle.click()
-    assert.ok(!(await page.locator('.nav-links').evaluate(element => element.classList.contains('open'))),
+    assert.ok(!(await page.locator('.main-nav').evaluate(element => element.classList.contains('is-open'))),
       'mobile navigation should close when the menu control is activated again')
   }
 
-  await page.locator('.nav-actions .button-dark').first().click()
+  await page.locator('.header-actions .header-book').first().click()
   const dialog = page.getByRole('dialog')
   await dialog.waitFor({ state: 'visible' })
-  assert.ok(await dialog.locator('.service-option-card').count() >= 1, 'booking wizard should present service choices')
-  await dialog.locator('.service-option-card').first().click()
-  assert.ok(await dialog.locator('.service-option-card.selected').count() === 1,
+  assert.ok(await dialog.locator('.booking-service-option').count() >= 1, 'booking wizard should present service choices')
+  await dialog.locator('.booking-service-option').first().click()
+  assert.ok(await dialog.locator('.booking-service-option.is-selected').count() === 1,
     'booking wizard should mark the selected service')
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
