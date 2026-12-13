@@ -1,4 +1,4 @@
-import { handleAdminRequest, type AdminEnv } from './admin-api'
+import { handleAdminRequest, sendOwnerPush, type AdminEnv } from './admin-api'
 import {
   getLocalDateKey,
   isValidIanaTimeZone,
@@ -292,18 +292,23 @@ const getAvailability = async (
   const dayEnd = localDateTimeToUtc(nextDateKey, '00:00', settings.timezone)
   if (!dayStart || !dayEnd) throw new Error('invalid_salon_timezone')
 
-  const bookings = await db
-    .prepare(
+  const [bookings, blocks] = await Promise.all([
+    db.prepare(
       `SELECT starts_at, ends_at FROM bookings
        WHERE status IN ('pending', 'confirmed')
          AND starts_at < ? AND ends_at > ?`,
-    )
-    .bind(dayEnd.toISOString(), dayStart.toISOString())
-    .all<BookingRow>()
+    ).bind(dayEnd.toISOString(), dayStart.toISOString()).all<BookingRow>(),
+    db.prepare(
+      'SELECT starts_at, ends_at FROM time_blocks WHERE starts_at < ? AND ends_at > ?',
+    ).bind(dayEnd.toISOString(), dayStart.toISOString()).all<{ starts_at: string; ends_at: string }>(),
+  ])
 
-  const occupied = (bookings.results ?? []).map((booking) => ({
-    start: Date.parse(booking.starts_at),
-    end: Date.parse(booking.ends_at),
+  const occupied = [
+    ...(bookings.results ?? []),
+    ...(blocks.results ?? []),
+  ].map((item) => ({
+    start: Date.parse(item.starts_at),
+    end: Date.parse(item.ends_at),
   }))
 
   const bookingDuration = service.duration_minutes + settings.bufferMinutes
@@ -468,7 +473,8 @@ const replayIdempotentBooking = async (
   }, 200)
 }
 
-const handleCreateBooking = async (request: Request, db: D1Database) => {
+const handleCreateBooking = async (request: Request, env: Env) => {
+  const db = env.DB
   const input = await readJsonBody(request)
   if (!input) return errorResponse('invalid_request', 'درخواست معتبر نیست.', 400)
 
@@ -603,6 +609,12 @@ const handleCreateBooking = async (request: Request, db: D1Database) => {
     }
     throw error
   }
+
+  await sendOwnerPush(env, {
+    title: 'نوبت جدید: ' + name,
+    body: service.name + ' - ' + date + ' ' + time,
+    tag: 'booking-' + id,
+  })
 
   return json({
     ok: true,
@@ -780,7 +792,7 @@ const handleWorkerRequest = async (request: Request, env: Env): Promise<Response
       const limitResponse = await enforcePublicRateLimit(env.DB, request, env.SESSION_SECRET, 'booking', 10, 900)
       if (limitResponse) return limitResponse
       try {
-        return await handleCreateBooking(request, env.DB)
+        return await handleCreateBooking(request, env)
       } catch {
         return errorResponse('booking_unavailable', 'ثبت نوبت در حال حاضر ممکن نیست.', 503)
       }
