@@ -89,7 +89,7 @@ The Worker sends FCM HTTP v1 messages using the `FCM_SERVICE_ACCOUNT_JSON` Worke
 ## Deployment prerequisites
 
 - GitHub Actions secret `CLOUDFLARE_API_TOKEN` with Workers Scripts Write and D1 Edit permissions.
-- Worker secret `ADMIN_BOOTSTRAP_TOKEN` for one-time manager setup.
+- `ADMIN_BOOTSTRAP_TOKEN` is required only while creating the first manager. The production database is initialized and this secret has been removed from the live Worker; it must not be re-added unless a deliberate recovery/bootstrap procedure is approved.
 - Worker secret `FCM_SERVICE_ACCOUNT_JSON` to enable remote push delivery.
 - Existing Firebase web Actions variables and Android `ANDROID_GOOGLE_SERVICES_JSON_BASE64` secret.
 
