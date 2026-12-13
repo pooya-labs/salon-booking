@@ -1415,7 +1415,7 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
       return errorResponse('method_not_allowed', 'روش درخواست پشتیبانی نمی‌شود.', 405)
     }
 
-    const bookingDeleteMatch = /^\/api\\/admin\\/bookings\\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    const bookingDeleteMatch = /^\/api\/admin\/bookings\/([a-f0-9-]{36})$/i.exec(url.pathname)
     if (bookingDeleteMatch && request.method === 'DELETE') {
       if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
       return await deleteAdminBooking(env, user, bookingDeleteMatch[1])
@@ -1432,7 +1432,7 @@ export const handleAdminRequest = async (request: Request, env: AdminEnv): Promi
       return await createTimeBlock(request, env, user)
     }
 
-    const timeBlockMatch = /^\/api\\/admin\\/time-blocks\\/([a-f0-9-]{36})$/i.exec(url.pathname)
+    const timeBlockMatch = /^\/api\/admin\/time-blocks\/([a-f0-9-]{36})$/i.exec(url.pathname)
     if (timeBlockMatch && request.method === 'DELETE') {
       if (!isSameOriginRequest(request)) return errorResponse('forbidden_origin', 'مبدأ درخواست معتبر نیست.', 403)
       return await deleteTimeBlock(env, user, timeBlockMatch[1])
