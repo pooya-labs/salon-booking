@@ -101,6 +101,7 @@ function BookingWizard({
   const [submitting, setSubmitting] = useState(false)
   const [bookingReference, setBookingReference] = useState<string | null>(null)
   const [manageToken, setManageToken] = useState<string | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [availableSlots, setAvailableSlots] = useState<string[]>([])
   const [slotsLoading, setSlotsLoading] = useState(false)
@@ -191,6 +192,8 @@ function BookingWizard({
 
   const updateDraft = <K extends keyof BookingDraft>(key: K, value: BookingDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }))
+    // A changed booking payload is a new attempt and must get its own idempotency key.
+    setIdempotencyKey(null)
     setError('')
   }
 
@@ -239,9 +242,19 @@ function BookingWizard({
     }
 
     try {
+      const attemptKey = idempotencyKey ?? Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join('')
+      if (!idempotencyKey) setIdempotencyKey(attemptKey)
+
       const response = await fetch('/api/public/bookings', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'Idempotency-Key': attemptKey,
+        },
         body: JSON.stringify({
           serviceId: draft.serviceId,
           date: draft.date,
@@ -262,6 +275,7 @@ function BookingWizard({
       }
       setBookingReference(payload.reference)
       setManageToken(payload.manageToken ?? null)
+      setIdempotencyKey(null)
     } catch (bookingError) {
       setError(bookingError instanceof Error ? bookingError.message : 'ثبت نوبت با خطا مواجه شد.')
     } finally {
