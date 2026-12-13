@@ -254,13 +254,14 @@ function BookingWizard({
       if (!submissionAttempt.current || submissionAttempt.current.fingerprint !== fingerprint) {
         submissionAttempt.current = { fingerprint, key: createIdempotencyKey() }
       }
+      const attemptKey = submissionAttempt.current.key
 
       const response = await fetch('/api/public/bookings', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           accept: 'application/json',
-          'idempotency-key': submissionAttempt.current.key,
+          'Idempotency-Key': attemptKey,
         },
         body: JSON.stringify(bookingPayload),
       })
