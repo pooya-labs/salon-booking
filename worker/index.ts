@@ -44,6 +44,8 @@ interface BookingInput {
   date?: unknown
   time?: unknown
   name?: unknown
+  firstName?: unknown
+  lastName?: unknown
   phone?: unknown
   note?: unknown
   reference?: unknown
@@ -489,7 +491,10 @@ const handleCreateBooking = async (request: Request, env: Env) => {
   const serviceId = typeof input.serviceId === 'string' ? input.serviceId.trim() : ''
   const date = typeof input.date === 'string' ? input.date : ''
   const time = typeof input.time === 'string' ? input.time : ''
-  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : ''
+  const firstName = typeof input.firstName === 'string' ? input.firstName.trim() : ''
+  const lastName = typeof input.lastName === 'string' ? input.lastName.trim() : ''
+  const suppliedName = typeof input.name === 'string' ? input.name : `${firstName} ${lastName}`
+  const name = suppliedName.trim().replace(/\s+/g, ' ')
   const phone = typeof input.phone === 'string' ? normalizePhone(input.phone) : null
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : ''
 
