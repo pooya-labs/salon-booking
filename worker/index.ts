@@ -26,6 +26,7 @@ interface ServiceRow {
   id: string
   name: string
   description: string
+  category?: string
   duration_minutes: number
   price_amount: number
   price_currency: string
@@ -376,7 +377,7 @@ const readJsonBody = async (request: Request): Promise<BookingInput | null> => {
 const handlePublicServices = async (db: D1Database) => {
   const result = await db
     .prepare(
-      `SELECT id, name, description, duration_minutes, price_amount, price_currency
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency
        FROM services WHERE is_active = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC`,
     )
     .all<ServiceRow>()
@@ -387,6 +388,7 @@ const handlePublicServices = async (db: D1Database) => {
       id: service.id,
       name: service.name,
       description: service.description,
+      category: service.category ?? 'عمومی',
       durationMinutes: service.duration_minutes,
       priceAmount: service.price_amount,
       priceCurrency: service.price_currency,
