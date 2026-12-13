@@ -41,8 +41,8 @@ export async function purgeExpiredSalonData(
       'DELETE FROM admin_audit_log WHERE julianday(created_at) <= julianday(?)',
     ).bind(cutoffIso),
     db.prepare(
-      'DELETE FROM admin_sessions WHERE expires_at <= ?',
-    ).bind(nowIso),
+      'DELETE FROM admin_sessions WHERE expires_at <= ? OR julianday(created_at) <= julianday(?)',
+    ).bind(nowIso, cutoffIso),
     db.prepare(
       'DELETE FROM admin_login_challenges WHERE expires_at <= ? OR (consumed_at IS NOT NULL AND consumed_at <= ?)',
     ).bind(nowSeconds, consumedChallengeCutoff),
