@@ -468,6 +468,8 @@ const replayIdempotentBooking = async (
 
   return json({
     ok: true,
+    reference: booking.reference,
+    manageToken: managementToken,
     booking: { ...booking, managementToken },
     replayed: true,
   }, 200)
@@ -618,6 +620,8 @@ const handleCreateBooking = async (request: Request, env: Env) => {
 
   return json({
     ok: true,
+    reference,
+    manageToken: managementToken,
     booking: { ...bookingResponse, managementToken },
   }, 201)
 }
