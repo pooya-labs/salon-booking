@@ -33,24 +33,28 @@ A booking website and owner dashboard built for Shayan Barber Studio. Customers 
 
 The calendar uses the **Asia/Tehran** timezone. Dates are shown in the Jalali calendar, while the API uses Gregorian dates and 24-hour local times.
 
-## Cloudflare migration status
+## Live Cloudflare architecture
 
-The Cloudflare-native implementation is staged in [PR #9](https://github.com/pooya-labs/salon-booking/pull/9). It is not the live production backend until that change passes CI, the Cloudflare deployment secret is configured, and the deployment workflow completes.
+The Cloudflare-native migration was merged in [PR #9](https://github.com/pooya-labs/salon-booking/pull/9) on 13 December 2026. The current production path is:
 
-The intended runtime keeps the public GitHub Pages URL unchanged:
+1. **GitHub Pages** serves the public booking UI at https://pooya-labs.github.io/salon-booking/.
+2. The browser and Android manager call the **Cloudflare Worker** at `https://salon-booking.pooyagame141.workers.dev`.
+3. **Cloudflare D1** stores bookings, customer management hashes, schedules, manager sessions, time blocks, push registrations and audit/security records.
+4. **Firebase Cloud Messaging** delivers browser/PWA and native Android push notifications through the Worker.
 
-1. **GitHub Pages** continues serving the public booking UI at https://pooya-labs.github.io/salon-booking/.
-2. The browser sends all `/api/*` requests directly to the **Cloudflare Worker** at `https://salon-booking.pooyagame141.workers.dev`.
-3. **Cloudflare D1** stores services, schedules, bookings, manager sessions, manual time blocks and push subscriptions.
-4. **Firebase Cloud Messaging** delivers browser/PWA and native Android push notifications from the Worker.
+The old Apps Script iframe relay and Google Sheets flow are not the current production API/data path. The historical Apps Script files remain in the repository for reference only; they are not called by the active website or Android manager.
 
-The previous Google Apps Script iframe relay and Google Sheets database are not used by this target runtime. The migration starts with empty Cloudflare business data; no historical spreadsheet or booking records are imported. The timezone remains unset until the manager configures the salon.
+The existing `github.io` hostname remains on GitHub Pages. No custom domain or paid Cloudflare product is required for this architecture.
 
-The existing `github.io` hostname is owned by GitHub and cannot be transferred into Cloudflare DNS without a custom domain. Therefore, the site URL stays on GitHub Pages while the application backend runs on Cloudflare.
+### Data retention
+
+The live backend runs an hourly Cloudflare Cron cleanup. Booking details are removed from the primary D1 database seven days after the appointment ends, or seven days after cancellation for a cancelled future appointment. Future appointments are preserved. Temporary sessions, login challenges, rate-limit rows, past time blocks and audit entries are also cleaned according to their seven-day/expiry windows. Services, opening hours, schedule settings, manager accounts and active push registrations remain as operational configuration.
+
+Cloudflare D1 Free Time Travel is always enabled for a seven-day point-in-time recovery window. A deletion from the live database is therefore not the same as immediate erasure from Cloudflare's recovery history; a deleted row can remain recoverable in that provider-managed history for up to a further seven days. See [Privacy and data operations](./docs/PRIVACY-OPERATIONS.md).
 
 ## Native Android manager
 
-The native Android owner app is named **Shayan Barber Studio**. It reuses the existing Apps Script API, owner session, private Google Sheets database and Firebase project; customer reservations remain on the website. The app includes a graphical weekly calendar, Jalali time-block entry, all manager workflows, native notifications, Pooya Labs creator branding, opt-in biometric quick sign-in and persistent System / Light / Dark appearance modes. Android 1.2.0 is published as a GitHub prerelease with a Firebase-configured debug-signed APK. The latest APK replaces the earlier v1.2.0 release asset and includes a pure-black tile behind the Pooya startup monogram for legibility. Android build and unit tests passed; repository CI and Pages deployment are running for the documentation/source update. The owner should install this exact APK and smoke-test both themes, biometric sign-in, calendar interactions and notifications. A dedicated production signing key is not configured. See [Android setup and release status](./android/README.md).
+The native Android owner app is named **Shayan Barber Studio**. Its current API client connects directly to the same Cloudflare Worker and D1-backed booking service as the website; Firebase registration and push delivery remain unchanged. The app includes the graphical weekly calendar, Jalali time-block entry, manager workflows, native notifications, Pooya Labs creator branding, opt-in biometric quick sign-in and System / Light / Dark appearance modes. See [Android setup and release status](./android/README.md).
 
 ## Running the project
 
@@ -83,7 +87,7 @@ The Android manager build uses the same Worker API endpoint. Its Firebase Androi
 
 Version 1.0.0 was accepted by the salon owner on 5 November 2026. The project is now maintained rather than actively expanded. Future changes should address a reproducible bug, a security concern or a necessary compatibility update.
 
-The latest Pages workflow completed the deployment and its read-only Apps Script relay check successfully. That check does not create bookings or modify customer records.
+The Pages deployment workflow also deploys the Cloudflare Worker and applies additive D1 migrations. Retention cleanup runs hourly on the Worker; it does not delete upcoming bookings.
 
 ## Documentation
 
@@ -96,13 +100,17 @@ The latest Pages workflow completed the deployment and its read-only Apps Script
 - [Privacy and data handling](./docs/PRIVACY-OPERATIONS.md)
 - [Security notes and remaining risks](./docs/SECURITY-THREAT-MODEL.md)
 
-## Latest project update — 10 November 2026
+## Latest project update — 13 December 2026
+
+The Cloudflare-native runtime is now live after merge of PR #9. The website keeps its existing GitHub Pages URL while the website and Android manager use the Cloudflare Worker API. The new seven-day retention policy is being implemented on a dedicated branch and will be deployed only after automated tests pass. The live D1 database is not edited by this documentation change.
+
+## Historical project update — 10 November 2026
 
 The Android startup monogram was refined after owner review: the tile behind the mint Pooya mark now uses pure black (`#000000`) so the mark remains clearly legible. The notification implementation, Firebase routing, Apps Script API and booking database were not changed. The Firebase-configured Android build, source-contract tests, Kotlin unit tests and release asset upload passed in [release workflow run 42867684705](https://github.com/pooya-labs/salon-booking/actions/runs/42867684705). The updated `app-debug.apk` has replaced the previous APK asset in the existing [v1.2.0 GitHub prerelease](https://github.com/pooya-labs/salon-booking/releases/tag/v1.2.0); [download the updated APK](https://github.com/pooya-labs/salon-booking/releases/download/v1.2.0/app-debug.apk). The release workflow completed successfully. Repository CI and Pages deployment for this documentation update are running. The owner still needs to install this exact APK and smoke-test the logo, themes, biometric sign-in, calendar and notification delivery. Dedicated production signing remains a separate future step.
 
 ## Previous project update — 8 November 2026
 
-The owner attribution was refined: the Pooya Labs Platform monogram is now vendored in the repository and loaded from local assets, while the original gold GitHub credit mark styling was restored. The v1.0.0 booking system remains live and in maintenance. Its active backend is Google Apps Script + private Google Sheets, with Firebase Cloud Messaging for manager notifications; Cloudflare Workers and D1 are not part of the live runtime.
+The owner attribution was refined: the Pooya Labs Platform monogram is now vendored in the repository and loaded from local assets, while the original gold GitHub credit mark styling was restored. The v1.0.0 booking website remains live. The active backend was migrated to Cloudflare Workers and D1 through PR #9 on 13 December 2026; Firebase Cloud Messaging continues to deliver manager notifications.
 
 ## Project ownership
 
