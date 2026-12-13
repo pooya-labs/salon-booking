@@ -321,7 +321,7 @@ db.execute(
 )
 
 db.execute("INSERT INTO admin_sessions (id_hash, admin_user_id, expires_at) VALUES (?, ?, ?)", ("session-expired", "admin-test", "2026-12-04T11:00:00.000Z"))
-db.execute("INSERT INTO admin_sessions (id_hash, admin_user_id, expires_at) VALUES (?, ?, ?)", ("session-live", "admin-test", "2026-12-20T11:00:00.000Z"))
+db.execute("INSERT INTO admin_sessions (id_hash, admin_user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", ("session-live", "admin-test", "2026-12-20T11:00:00.000Z", "2026-12-04T11:00:00.000Z"))
 db.execute("INSERT INTO admin_login_challenges (challenge_hash, admin_user_id, username_hash, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?)",
            ("challenge-expired", "admin-test", "user-hash", 1796468400, None))
 db.execute("INSERT INTO admin_login_challenges (challenge_hash, admin_user_id, username_hash, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?)",
@@ -343,7 +343,7 @@ db.execute(
 )
 db.execute("DELETE FROM time_blocks WHERE ends_at <= ?", (retention_cutoff,))
 db.execute("DELETE FROM admin_audit_log WHERE julianday(created_at) <= julianday(?)", (retention_cutoff,))
-db.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (retention_cutoff,))
+db.execute("DELETE FROM admin_sessions WHERE expires_at <= ? OR julianday(created_at) <= julianday(?)", (retention_cutoff, retention_cutoff))
 db.execute("DELETE FROM admin_login_challenges WHERE expires_at <= ? OR (consumed_at IS NOT NULL AND consumed_at <= ?)",
            (1796515200, 1796514900))
 db.execute("DELETE FROM admin_rate_limits WHERE expires_at <= ?", (1796515200,))
@@ -358,7 +358,7 @@ assert db.execute("SELECT COUNT(*) FROM time_blocks WHERE id = 'retention-block-
 assert db.execute("SELECT COUNT(*) FROM admin_audit_log WHERE id = 'retention-audit-old'").fetchone()[0] == 0
 assert db.execute("SELECT COUNT(*) FROM admin_audit_log WHERE id = 'retention-audit-new'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM admin_sessions WHERE id_hash = 'session-expired'").fetchone()[0] == 0
-assert db.execute("SELECT COUNT(*) FROM admin_sessions WHERE id_hash = 'session-live'").fetchone()[0] == 1
+assert db.execute("SELECT COUNT(*) FROM admin_sessions WHERE id_hash = 'session-live'").fetchone()[0] == 0
 assert db.execute("SELECT COUNT(*) FROM admin_login_challenges WHERE challenge_hash = 'challenge-expired'").fetchone()[0] == 0
 assert db.execute("SELECT COUNT(*) FROM admin_login_challenges WHERE challenge_hash = 'challenge-live'").fetchone()[0] == 1
 assert db.execute("SELECT COUNT(*) FROM admin_rate_limits WHERE bucket_hash = 'retention-admin-expired'").fetchone()[0] == 0
