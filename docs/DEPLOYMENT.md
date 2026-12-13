@@ -1,72 +1,83 @@
 # Deployment
 
-## Current production setup
+## Target architecture
 
-The live booking site uses the following services:
+The migration branch is [PR #9](https://github.com/pooya-labs/salon-booking/pull/9). After merge and deployment:
 
 | Part | Service |
 |---|---|
-| Website and owner workspace | GitHub Pages |
-| API and booking logic | Google Apps Script Web App |
-| Application database | Private Google Sheets spreadsheet |
-| Manager push notifications | Firebase Cloud Messaging |
-| Optional email alerts | Apps Script MailApp |
+| Public website and owner workspace | GitHub Pages (same existing URL) |
+| API and booking logic | Cloudflare Workers |
+| Application database | Cloudflare D1 |
+| Manager push notifications | Firebase Cloud Messaging HTTP v1 |
+| Native manager app | Android app calling the same Worker API |
 
-The frontend sends API requests through the hidden Apps Script iframe bridge. The Apps Script project runs as the deploying owner and uses that account's spreadsheet. Cloudflare Workers and D1 are not used by the live version.
+The existing public URL remains `https://pooya-labs.github.io/salon-booking/`. The frontend calls `https://salon-booking.pooyagame141.workers.dev` for API requests. The current Cloudflare account has no custom domain attached, so the `github.io` hostname itself cannot be moved to Cloudflare DNS.
 
-## GitHub Pages
+No Google Sheets records or previous booking data are imported. D1 starts empty and the manager must create the account, choose the timezone, add services and configure working hours.
 
-The workflow in .github/workflows/deploy-pages.yml runs on pushes to main and can also be started manually.
+## One-time GitHub configuration
 
-It builds the frontend with these repository Actions variables:
+Add the Actions secret `CLOUDFLARE_API_TOKEN` to the repository or the `github-pages` environment. Give the token only the permissions needed to deploy this account's Worker and apply D1 migrations:
 
-- SALON_RELAY_URL
-- FIREBASE_API_KEY
-- FIREBASE_AUTH_DOMAIN
-- FIREBASE_PROJECT_ID
-- FIREBASE_STORAGE_BUCKET
-- FIREBASE_MESSAGING_SENDER_ID
-- FIREBASE_APP_ID
-- FIREBASE_VAPID_KEY
+- Account / Workers Scripts: Write
+- Account / D1: Edit
 
-The relay URL is the deployed Apps Script web app address ending in /exec. Firebase web configuration and the VAPID public key are client-side configuration; do not place private service credentials in these variables or in the frontend.
+The Cloudflare account ID is configured in the Pages workflow. The existing Worker name, D1 ID and Workers.dev hostname are already set in `wrangler.toml`.
 
-If SALON_RELAY_URL is missing, the Pages build runs in demo mode. Demo mode is for previews and testing only; it must not accept real customer data.
+Keep the existing Firebase web Actions variables:
 
-After deployment, the workflow runs a read-only relay smoke test when the relay variable is present. It checks the published page's connection to Apps Script without creating an appointment or changing the spreadsheet.
+- `FIREBASE_API_KEY`
+- `FIREBASE_AUTH_DOMAIN`
+- `FIREBASE_PROJECT_ID`
+- `FIREBASE_STORAGE_BUCKET`
+- `FIREBASE_MESSAGING_SENDER_ID`
+- `FIREBASE_APP_ID`
+- `FIREBASE_VAPID_KEY`
 
-## Apps Script
+Keep the Android secret `ANDROID_GOOGLE_SERVICES_JSON_BASE64` for the existing Firebase Android application. Do not commit `google-services.json` or service-account private keys.
 
-The active Apps Script project is a separate Google-account resource. Keep the project, spreadsheet and existing Web App deployment under the salon owner's account.
+## One-time Cloudflare Worker secrets
 
-When updating the backend:
+In Cloudflare Dashboard → Workers & Pages → `salon-booking` → Settings → Variables and Secrets, configure:
 
-1. Review the change in relay/Code.gs and relay/appsscript.json.
-2. **A GitHub Pages deployment does not update Google Apps Script.** Copy the updated source into the existing Apps Script project separately.
-3. Run setupSalonDatabase() if the change adds or updates spreadsheet columns or tabs. The setup is designed to be additive; confirm the target is the existing salon spreadsheet.
-4. Approve only the scopes the project needs.
-5. In Deploy → Manage deployments, edit the current Web App deployment and publish a new version.
-6. Keep the same /exec address.
-7. Rebuild GitHub Pages and check the relay smoke result.
+1. `SESSION_SECRET`: a random secret of at least 32 characters. It already exists on the current Worker; retain it.
+2. `ADMIN_BOOTSTRAP_TOKEN`: a new high-entropy one-time token used to create the first manager account.
+3. `FCM_SERVICE_ACCOUNT_JSON`: the complete JSON key for a Firebase service account with permission to send Firebase Cloud Messaging messages. Keep this value only as a Worker secret.
 
-Do not create a fresh spreadsheet or replace the current Apps Script deployment during routine maintenance.
+The Firebase service account project must be the same project registered by the website and Android app. After the first owner account is created, the manager notification settings must be set to that Firebase project ID and both the web browser/PWA and Android manager device must register their tokens.
 
-## Native Android manager app
+## Deployment sequence
 
-The owner app reuses the existing API, spreadsheet and Firebase project; it does not need a new server or database.
+The `.github/workflows/deploy-pages.yml` workflow performs these steps on pushes to `main`:
 
-1. Register an Android app in the **same Firebase project** used by the website, with package name `com.pooyalabs.salonmanager`.
-2. Download its `google-services.json` and place it at `android/app/google-services.json` for a local build. Never commit this file.
-3. For GitHub Actions builds, add the Base64-encoded file as the repository secret `ANDROID_GOOGLE_SERVICES_JSON_BASE64`. The Android workflow injects it only during the build.
-4. Keep the existing `SALON_RELAY_URL` Actions variable; the Android workflow uses the same `/exec` address as GitHub Pages.
-5. Publish Apps Script source version **1.5.5** to the existing Web App deployment (keep the same `/exec` address). This adds the direct POST transport and Android FCM high-priority delivery.
-6. Build with `cd android && ./gradlew :app:assembleDebug` after the Gradle wrapper is generated, or use Android Studio's Gradle sync. The debug APK is uploaded as a GitHub Actions artifact.
+1. Install Node.js dependencies and build the Pages frontend.
+2. Apply pending D1 migrations to the existing `salon-booking` database.
+3. Deploy the `salon-booking` Worker and its static assets using Wrangler.
+4. Publish the static frontend to GitHub Pages.
 
-The Android app creates a high-importance notification channel with sound and vibration, requests `POST_NOTIFICATIONS` on Android 13+, and registers its FCM token in the existing `PushSubscriptions` sheet. Android users control channel sound and importance in system settings. FCM high priority is designed for user-visible alerts and can wake a sleeping device in Doze; force-stop, revoked notification permission, no network, and manufacturer battery restrictions can still delay or block delivery.
+The Worker deployment happens before Pages deployment so that the new frontend is not published before its API is live. If `CLOUDFLARE_API_TOKEN` is missing or deployment fails, the workflow stops before publishing the Pages build.
 
-## First-time installation
+The current D1 database already contains the new additive Cloudflare runtime tables from migration `0011_cloudflare_runtime.sql`. Wrangler will recognize the applied migration and will not recreate or erase the database.
 
-For a new, separate installation, follow the steps in GITHUB-PAGES-RELAY.md. The owner must create the Apps Script project, run setup, deploy it as a Web App, add SALON_RELAY_URL and complete the owner bootstrap process.
+## First owner setup
+
+After the Cloudflare Worker and Pages workflow have completed:
+
+1. Open the existing owner workspace at `https://pooya-labs.github.io/salon-booking/?admin=1`.
+2. Enter the one-time `ADMIN_BOOTSTRAP_TOKEN`.
+3. Create the manager username and a strong password.
+4. Save the salon timezone.
+5. Add services, prices, durations and opening hours.
+6. Open notification settings, set the Firebase project ID, register the web/PWA device and send a test notification.
+
+The bootstrap token should be deleted from Worker secrets after the first manager account has been created.
+
+## Android manager app
+
+The Android application ID remains `com.pooyalabs.salonmanager`; the Firebase Android registration and notification channel implementation remain unchanged. Version 1.3.0 changes the API client to call the Cloudflare Worker directly. The GitHub Actions Android workflow injects the existing Firebase Android configuration and builds the APK artifact.
+
+The current v1.2.0 APK is a debug-signed build and a dedicated persistent release keystore is not configured. Before distributing an update, verify its signing certificate against the installed APK. If the signatures differ, Android will require uninstalling the old build before installing v1.3.0; local app data and encrypted session state will then be cleared, and the manager signs in again.
 
 ## Local development
 
@@ -80,10 +91,8 @@ Use Node.js 22:
     npm run build
     npm run build:pages
 
-Without VITE_SALON_RELAY_URL, local development uses sample data. Never enter real customer details in demo mode.
+Set `VITE_SALON_API_URL=https://salon-booking.pooyagame141.workers.dev` for a local build that calls the real Worker. Otherwise local development uses sample data. Never enter real customer information in demo mode.
 
-## Legacy Cloudflare resources
+## Rollback
 
-The Worker source, Wrangler files and D1 migrations remain in the repository as recovery material from an earlier deployment path. They are not part of the current production site. No automatic D1-to-Sheets migration exists.
-
-Do not delete the old Cloudflare database or exports until the salon owner has confirmed that the historical data is no longer required.
+The public site remains on the existing GitHub Pages URL. To roll back the backend, redeploy the previous Worker version from Cloudflare's deployment history. Keep D1 intact; do not delete the database when rolling back Worker code.
