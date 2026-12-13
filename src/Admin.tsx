@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createLoginProof, createPasswordHash } from './admin-auth'
 import { AdminManagement } from './AdminManagement'
 import { addDateKeyDays } from './date-range'
 import type { FormEvent } from 'react'
@@ -214,16 +215,64 @@ export function AdminApp({ demoMode }: { demoMode: boolean }) {
 
     try {
       const isBootstrap = view === 'bootstrap'
-      const response = await fetch(isBootstrap ? '/api/admin/bootstrap' : '/api/admin/login', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-          ...(isBootstrap ? { 'x-admin-bootstrap-token': bootstrapToken } : {}),
-        },
-        body: JSON.stringify({ username: username.trim(), password }),
-      })
+      const authUsername = username.trim()
+      let response: Response
+
+      if (isBootstrap) {
+        if (!/^\\d{8}$/.test(password)) {
+          throw new Error('گذرواژه مدیر باید دقیقاً ۸ رقم باشد.')
+        }
+        const passwordHash = await createPasswordHash(password)
+        response = await fetch('/api/admin/bootstrap', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            'x-admin-bootstrap-token': bootstrapToken,
+          },
+          body: JSON.stringify({ username: authUsername, passwordHash }),
+        })
+      } else {
+        const challengeResponse = await fetch('/api/admin/login-challenge', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ username: authUsername }),
+        })
+        if (!challengeResponse.ok) {
+          throw new Error(await apiMessage(challengeResponse, 'دریافت درخواست امن ورود ممکن نشد.'))
+        }
+        const challengePayload = await challengeResponse.json() as {
+          challenge?: string
+          salt?: string
+          iterations?: number
+        }
+        if (
+          typeof challengePayload.challenge !== 'string' ||
+          typeof challengePayload.salt !== 'string' ||
+          typeof challengePayload.iterations !== 'number'
+        ) throw new Error('پاسخ امنیتی سرور معتبر نیست.')
+
+        const proof = await createLoginProof(
+          password,
+          authUsername,
+          challengePayload.challenge,
+          challengePayload.salt,
+          challengePayload.iterations,
+        )
+        response = await fetch('/api/admin/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            username: authUsername,
+            challenge: challengePayload.challenge,
+            proof,
+          }),
+        })
+      }
+
       if (!response.ok) {
         throw new Error(await apiMessage(response, 'ورود یا راه‌اندازی انجام نشد.'))
       }
