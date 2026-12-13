@@ -105,8 +105,7 @@ function BookingWizard({
   const [availableSlots, setAvailableSlots] = useState<string[]>([])
   const [slotsLoading, setSlotsLoading] = useState(false)
   const [slotsMessage, setSlotsMessage] = useState('')
-  const modalRef = useRef<HTMLDivElement>(null)
-  useDialogAccessibility(modalRef, onClose)
+  const modalRef = useDialogAccessibility<HTMLDivElement>(onClose)
 
   const dates = useMemo(() => {
     const list: { key: string; day: string; date: string }[] = []
