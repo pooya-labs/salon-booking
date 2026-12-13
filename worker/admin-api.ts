@@ -67,6 +67,7 @@ interface AdminRequestBody {
   status?: unknown
   name?: unknown
   description?: unknown
+  category?: unknown
   durationMinutes?: unknown
   priceAmount?: unknown
   priceCurrency?: unknown
@@ -94,6 +95,7 @@ interface AdminServiceRow {
   id: string
   name: string
   description: string
+  category: string
   duration_minutes: number
   price_amount: number
   price_currency: string
@@ -159,6 +161,7 @@ const readServiceValues = (
 ): Omit<AdminServiceRow, 'id'> | null => {
   const name = input.name === undefined ? current?.name : input.name
   const description = input.description === undefined ? (current?.description ?? '') : input.description
+  const category = input.category === undefined ? (current?.category ?? 'عمومی') : input.category
   const duration = input.durationMinutes === undefined ? current?.duration_minutes : input.durationMinutes
   const price = input.priceAmount === undefined ? current?.price_amount : input.priceAmount
   const currency = input.priceCurrency === undefined ? current?.price_currency : input.priceCurrency
@@ -167,6 +170,7 @@ const readServiceValues = (
 
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) return null
   if (typeof description !== 'string' || description.length > 300) return null
+  if (typeof category !== 'string' || category.trim().length < 1 || category.trim().length > 40) return null
   if (!Number.isInteger(duration) || Number(duration) < 5 || Number(duration) > 480) return null
   if (!Number.isSafeInteger(price) || Number(price) < 0 || Number(price) > 2_000_000_000) return null
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null
@@ -176,6 +180,7 @@ const readServiceValues = (
   return {
     name: name.trim(),
     description: description.trim(),
+    category: category.trim(),
     duration_minutes: Number(duration),
     price_amount: Number(price),
     price_currency: currency,
@@ -220,7 +225,7 @@ const readSettings = async (env: AdminEnv) => {
 
 const getAdminServices = async (env: AdminEnv) => {
   const result = await env.DB.prepare(
-    `SELECT id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order
      FROM services ORDER BY is_active DESC, sort_order ASC, name COLLATE NOCASE ASC`,
   ).all<AdminServiceRow>()
 
@@ -230,6 +235,7 @@ const getAdminServices = async (env: AdminEnv) => {
       id: service.id,
       name: service.name,
       description: service.description,
+      category: service.category,
       durationMinutes: service.duration_minutes,
       priceAmount: service.price_amount,
       priceCurrency: service.price_currency,
@@ -249,10 +255,10 @@ const createAdminService = async (request: Request, env: AdminEnv, user: AdminSe
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO services
-       (id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      id, values.name, values.description, values.duration_minutes, values.price_amount,
+      id, values.name, values.description, values.category, values.duration_minutes, values.price_amount,
       values.price_currency, values.is_active, values.sort_order,
     ),
     writeAudit(env, user, 'service.created', 'service', id, {
@@ -272,7 +278,7 @@ const updateAdminService = async (
   if (!input) return errorResponse('invalid_request', 'اطلاعات خدمت معتبر نیست.', 400)
 
   const current = await env.DB.prepare(
-    `SELECT id, name, description, duration_minutes, price_amount, price_currency, is_active, sort_order
+`SELECT id, name, description, category, duration_minutes, price_amount, price_currency, is_active, sort_order
      FROM services WHERE id = ?`,
   ).bind(id).first<AdminServiceRow>()
   if (!current) return errorResponse('service_not_found', 'خدمت پیدا نشد.', 404)
@@ -282,11 +288,11 @@ const updateAdminService = async (
 
   await env.DB.batch([
     env.DB.prepare(
-      `UPDATE services SET name = ?, description = ?, duration_minutes = ?,
+      `UPDATE services SET name = ?, description = ?, category = ?, duration_minutes = ?,
         price_amount = ?, price_currency = ?, is_active = ?, sort_order = ?, updated_at = ?
        WHERE id = ?`,
     ).bind(
-      values.name, values.description, values.duration_minutes, values.price_amount,
+      values.name, values.description, values.category, values.duration_minutes, values.price_amount,
       values.price_currency, values.is_active, values.sort_order, new Date().toISOString(), id,
     ),
     writeAudit(env, user, 'service.updated', 'service', id, {
