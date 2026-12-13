@@ -44,22 +44,22 @@ jobs:
           echo "$FIREBASE_JSON" | base64 --decode > android/app/google-services.json
       - name: Build and test Android manager
         env:
-          SALON_RELAY_URL: ${{ vars.SALON_RELAY_URL }}
+          SALON_API_URL: https://salon-booking.pooyagame141.workers.dev
         run: gradle -p android :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Shayan Barber Studio v1.2.0
-          tag_name: v1.2.0
+          name: Shayan Barber Studio v1.3.0
+          tag_name: v1.3.0
           target_commitish: main
           prerelease: true
           generate_release_notes: true
           body: |
-            ## Shayan Barber Studio — Android 1.2.0
+            ## Shayan Barber Studio — Android 1.3.0
 
             This is the Firebase-configured, automated-test-passing **debug-signed APK** for Shayan Barber Studio. It includes the renamed Android app identity, persistent System / Light / Dark appearance modes, theme-aware Material 3 surfaces, adaptive system bars and restrained navigation motion. The latest APK still requires a physical-device smoke test for both themes and notification delivery before broad distribution.
 
             **Important:** this is a prerelease/debug build, not a production-signed APK. It is intended for direct installation by the manager. A future update signed with a different key cannot update this installation in place; uninstalling may remove local app data.
 
-            The booking website and Apps Script backend remain the existing production services.
+            The booking website remains on its existing GitHub Pages URL; all booking and manager API traffic is served by Cloudflare Workers and D1.
           files: android/app/build/outputs/apk/debug/app-debug.apk
