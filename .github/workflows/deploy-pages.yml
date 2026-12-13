@@ -39,7 +39,7 @@ jobs:
 
       - name: Build preview
         env:
-          VITE_SALON_RELAY_URL: ${{ vars.SALON_RELAY_URL }}
+          VITE_SALON_API_URL: https://salon-booking.pooyagame141.workers.dev
           VITE_FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
           VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
@@ -63,16 +63,3 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
-
-      - name: Install pinned Chromium for live Apps Script smoke
-        if: vars.SALON_RELAY_URL != ''
-        run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium
-
-      - name: Verify the published Apps Script relay without writing data
-        if: vars.SALON_RELAY_URL != ''
-        env:
-          SALON_RELAY_URL: ${{ vars.SALON_RELAY_URL }}
-          SALON_BOOKING_PAGES_URL: ${{ steps.deployment.outputs.page_url }}
-        run: npm run test:apps-script:live
