@@ -4,7 +4,7 @@ import { BookingManagement } from './BookingManagement'
 import { useDialogAccessibility } from './useDialogAccessibility'
 import { normalizePhoneNumber } from './phone'
 import {
-  ArrowLeft, ArrowUpLeft, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight,
+  ArrowLeft, ArrowUpLeft, Check, ChevronDown, ChevronLeft,
   Clock, MapPin, Menu, Phone, Scissors, ShieldCheck, Sparkles, Star, User, X
 } from 'lucide-react'
 
@@ -542,7 +542,7 @@ function App() {
           setCatalogMessage('')
         }
         setSalonTimezone(configResponse.ok && configPayload.configured ? configPayload.timezone ?? null : null)
-      } catch (loadError) {
+      } catch {
         if (controller.signal.aborted) return
         // Retain cached or fallback services; do not blank out the screen on transient network error
       }
