@@ -850,9 +850,38 @@ const withSecurityHeaders = (response: Response, request: Request): Response => 
   })
 }
 
+const TRUSTED_BROWSER_ORIGINS = new Set([
+  'https://pooya-labs.github.io',
+])
+
+const corsHeadersFor = (request: Request): Headers => {
+  const headers = new Headers()
+  const origin = request.headers.get('origin')
+  if (!origin || !TRUSTED_BROWSER_ORIGINS.has(origin)) return headers
+  headers.set('access-control-allow-origin', origin)
+  headers.set('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+  headers.set('access-control-allow-headers', 'Accept, Content-Type, Idempotency-Key, X-Salon-Session-Id, X-Admin-Bootstrap-Token')
+  headers.set('access-control-max-age', '86400')
+  headers.append('vary', 'Origin')
+  return headers
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = corsHeadersFor(request)
+    const origin = request.headers.get('origin')
+    if (request.method === 'OPTIONS') {
+      if (!origin || !TRUSTED_BROWSER_ORIGINS.has(origin)) {
+        return new Response(null, { status: 403 })
+      }
+      return new Response(null, { status: 204, headers: cors })
+    }
+
     const response = await handleWorkerRequest(request, env)
-    return withSecurityHeaders(response, request)
+    const secured = withSecurityHeaders(response, request)
+    if (cors.has('access-control-allow-origin')) {
+      cors.forEach((value, key) => secured.headers.set(key, value))
+    }
+    return secured
   },
 }
